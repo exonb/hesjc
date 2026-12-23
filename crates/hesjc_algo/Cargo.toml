@@ -1,0 +1,19 @@
+[package]
+name = "hesjc_algo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Splicing events as the published tools define them (rMATS, Shiba, LeafCutter, DEXSeq, EventPointer) and local splicing variations, built from .sjc reads and a .jcdb annotation, with their counts per sample and the input files of those tools; no statistics"
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_core = { workspace = true }
+he_hvb = { workspace = true }
+he_hash = { workspace = true }
+he_math = { workspace = true }
+he_csv = { workspace = true }
+he_rec = { workspace = true }
+he_par = { workspace = true }
+anyhow = { workspace = true }

@@ -1,0 +1,14 @@
+[package]
+name = "hesjc_r3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_core = { workspace = true }
+anyhow = { workspace = true }
+he_zip = { workspace = true }
+he_par = { workspace = true }

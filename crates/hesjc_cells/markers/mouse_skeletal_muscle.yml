@@ -1,0 +1,18 @@
+# Mouse skeletal muscle, broad types (cell suspensions: mature myofibres are mostly lost, nuclei data keep them).
+types:
+  Myonucleus: ["Acta1", "Ckm", "Myh4", "Tnnt3", "Ttn"]
+  "Muscle stem cell": ["Pax7", "Myf5", "Cdh15", "Chodl", "Vcam1"]
+  Myoblast: ["Myod1", "Myog", "Cdk1", "Des"]
+  "FAP": ["Pdgfra", "Ly6a", "Dcn", "Col1a1", "Cd34"]
+  Tenocyte: ["Scx", "Tnmd", "Mkx", "Fmod"]
+  Endothelial: ["Pecam1", "Cdh5", "Kdr", "Cd36", "Fabp4"]
+  Pericyte: ["Rgs5", "Kcnj8", "Pdgfrb", "Higd1b"]
+  "Smooth muscle": ["Acta2", "Myh11", "Tagln", "Cnn1"]
+  LEC: ["Prox1", "Ccl21a", "Mmrn1", "Lyve1"]
+  Schwann: ["Mpz", "Plp1", "Sox10", "S100b"]
+  Macrophage: ["Ptprc", "C1qa", "C1qb", "Adgre1", "Mrc1"]
+  Monocyte: ["Ptprc", "Ly6c2", "Ccr2", "Plac8"]
+  Neutrophil: ["Ptprc", "S100a8", "S100a9", "Retnlg"]
+  "T/NK cell": ["Ptprc", "Cd3e", "Cd3g", "Nkg7"]
+  "B cell": ["Ptprc", "Cd79a", "Cd79b", "Ms4a1"]
+  Adipocyte: ["Adipoq", "Plin1", "Cidec"]

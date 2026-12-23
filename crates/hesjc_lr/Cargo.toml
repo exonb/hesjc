@@ -1,0 +1,19 @@
+[package]
+name = "hesjc_lr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "long-read splicing on .lsjc files: junction noise filter, read -> transcript cascade, case v control comparison, verified GTF"
+
+[dependencies]
+hesjc_core = { workspace = true }
+anyhow = { workspace = true }
+he_hash = { workspace = true }
+he_h5 = { workspace = true }
+he_par = { workspace = true }
+he_math = { workspace = true }
+he_zip = { workspace = true }
+he_yml = { workspace = true }
+
+[lints]
+workspace = true

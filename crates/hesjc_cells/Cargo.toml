@@ -1,0 +1,17 @@
+[package]
+name = "hesjc_cells"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Single-cell count matrices: marker-based cell types, clustering with 2-D layouts and an interactive page, pseudobulk differential expression"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+he_h5 = { workspace = true }
+he_nbglm = { workspace = true }
+he_par = { workspace = true }
+he_yml = { workspace = true }
+he_zip = { workspace = true }

@@ -1,0 +1,19 @@
+[package]
+name = "hesjc_util"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared tools of hesjc: coordinates, formatting, interval index, tables, binary codec, the stage cache and build numbers"
+
+[lints]
+workspace = true
+
+[dependencies]
+he_rec = { workspace = true }
+he_hash = { workspace = true }
+he_csv = { workspace = true }
+he_geom = { workspace = true }
+he_out = { workspace = true }
+anyhow = { workspace = true }
+he_par = { workspace = true }
+he_zip = { workspace = true }

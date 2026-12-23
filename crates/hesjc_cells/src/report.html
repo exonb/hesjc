@@ -1,0 +1,1316 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--line:#e2e5ea;--ink:#1c2230;--mute:#6b7280;--acc:#2563eb;--acc2:#dbe6fd;--r:10px}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--bg)}
+header{position:sticky;top:0;z-index:20;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;font-weight:650}
+.chip{background:#f1f3f6;border:1px solid var(--line);border-radius:999px;padding:2px 10px;color:#374151;white-space:nowrap}
+.chip b{font-weight:650}
+.chip.sel{background:var(--acc2);border-color:#bcd0fb;color:#1e3a8a}
+header .sp{flex:1}
+a.btn,button.btn{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:7px;padding:4px 10px;font:inherit;color:var(--ink);cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:#b9c0cb;background:#fafbfc}
+.btn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.sm{padding:2px 8px;font-size:12px}
+.app{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;padding:16px 20px;align-items:start}
+aside{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow-y:auto;padding-right:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.card>.hd{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.card>.hd h2{font-size:14px;margin:0;font-weight:650}
+.card>.hd .note{color:var(--mute);font-size:12px}
+.card>.bd{padding:12px 14px}
+main{display:flex;flex-direction:column;gap:16px;min-width:0}
+details.f{background:#fff;border:1px solid var(--line);border-radius:var(--r);margin-bottom:10px}
+details.f>summary{list-style:none;cursor:pointer;padding:8px 12px;display:flex;align-items:center;gap:8px;font-weight:650}
+details.f>summary::-webkit-details-marker{display:none}
+details.f>summary .cnt{margin-left:auto;font-weight:400;color:var(--mute);font-size:12px}
+details.f>summary:before{content:"▸";color:var(--mute);transition:transform .15s}
+details.f[open]>summary:before{transform:rotate(90deg)}
+.fb{padding:0 8px 8px}
+.acts{display:flex;gap:10px;padding:0 4px 6px;font-size:12px}
+.acts span{color:var(--acc);cursor:pointer}
+.acts input{flex:1;min-width:0;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font:inherit}
+.lvs{max-height:290px;overflow-y:auto}
+.lv{display:flex;align-items:center;gap:7px;padding:2px 4px;border-radius:5px;cursor:pointer;user-select:none}
+.lv:hover{background:#f3f5f8}
+.lv.off{color:#a0a6b0}
+.lv.off .sw{opacity:.25}
+.sw{width:11px;height:11px;border-radius:50%;flex:none;border:1px solid rgba(0,0,0,.12)}
+.lv .n{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums;font-size:12px}
+.lv .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tool{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.tool label{display:flex;align-items:center;gap:6px;color:#374151}
+select,input[type=text]{font:inherit;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:#fff;color:var(--ink)}
+input[type=range]{width:90px;accent-color:var(--acc)}
+.plots{display:grid;gap:12px}
+.facet{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.facet .t{position:absolute;left:10px;top:7px;font-weight:650;background:rgba(255,255,255,.85);padding:1px 6px;border-radius:5px;pointer-events:none}
+.facet .k{position:absolute;right:10px;top:7px;color:var(--mute);font-size:12px;background:rgba(255,255,255,.85);padding:1px 6px;border-radius:5px;pointer-events:none}
+.facet canvas{display:block;cursor:grab}
+.facet canvas.lasso{cursor:crosshair}
+.facet svg.ov{position:absolute;left:0;top:0;pointer-events:none}
+.gbar{display:none;align-items:center;gap:6px;color:var(--mute);font-size:12px}
+.gbar i{display:inline-block;width:120px;height:10px;border-radius:3px;border:1px solid var(--line)}
+.hint{color:var(--mute);font-size:12px}
+#tip{position:fixed;pointer-events:none;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;display:none;z-index:50;box-shadow:0 4px 14px rgba(16,24,40,.12);max-width:320px}
+#tip .id{font-weight:650;margin-bottom:3px;word-break:break-all}
+#tip .r{display:flex;gap:6px;align-items:center}
+#tip .r .k{color:var(--mute);min-width:64px}
+.scroll{overflow-x:auto}
+#dot svg text{font-size:11px;fill:#374151}
+#dot .rl{cursor:pointer}
+#dot .rl:hover{fill:var(--acc)}
+table.ct{border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
+.ct th,.ct td{padding:4px 9px;text-align:right;border-bottom:1px solid #eef0f3;white-space:nowrap}
+.ct th{position:sticky;top:0;background:#f8f9fb;font-weight:650;border-bottom:1px solid var(--line)}
+.ct td.l,.ct th.l{text-align:left}
+.ct td .p{color:var(--mute);margin-left:4px}
+.ct tr.tot td{font-weight:650;border-top:1px solid var(--line);background:#fafbfc}
+.ct td.rt{cursor:pointer}
+.ct td.rt:hover{color:var(--acc)}
+.ct tr.off td{color:#a0a6b0}
+.ct tr.off .sw{opacity:.3}
+.bars{display:grid;grid-template-columns:auto 1fr auto;gap:5px 10px;align-items:center;margin-bottom:14px;font-size:12px}
+.bar{display:flex;height:16px;border-radius:4px;overflow:hidden;background:#f1f3f6}
+.bar span{height:100%}
+.files{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.file{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:flex;flex-direction:column;gap:4px}
+.file .nm{font-weight:650}
+.file .ds{color:var(--mute);font-size:12px;flex:1}
+.file .rw{display:flex;align-items:center;gap:8px}
+.file .sz{color:var(--mute);font-size:12px;margin-left:auto}
+.two{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+footer{color:var(--mute);font-size:12px;padding:0 20px 20px}
+@media (max-width:900px){.app{grid-template-columns:1fr}aside{position:static;max-height:none}}
+#landing{display:none;max-width:760px;margin:60px auto;padding:0 20px}
+#landing .drop{border:2px dashed #c7cdd6;border-radius:14px;padding:46px 30px;text-align:center;background:#fff}
+#landing .drop.over{border-color:var(--acc);background:#f5f8ff}
+#landing h2{margin:0 0 8px;font-size:20px}
+#landing p{color:var(--mute);margin:6px 0 18px}
+#landing .btn{font-size:14px;padding:7px 16px}
+#busy{display:none;position:fixed;right:18px;bottom:18px;background:#1c2230;color:#fff;border-radius:8px;padding:7px 12px;font-size:12px;z-index:60}
+.menu{position:relative;display:inline-block}
+.menu .pop{display:none;position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(16,24,40,.12);padding:6px;z-index:30;min-width:230px}
+.menu.open .pop{display:block}
+.menu .pop button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 10px;border-radius:6px;font:inherit;cursor:pointer}
+.menu .pop button:hover{background:#f3f5f8}
+.menu .pop .hint{padding:4px 10px}
+#dsSel{max-width:360px;font-weight:600}
+.gtag{display:inline-flex;align-items:center;gap:4px;background:#eef2f7;border-radius:999px;padding:1px 8px;margin:2px 4px 2px 0;font-size:12px}
+.gtag b{cursor:pointer;color:var(--mute);font-weight:400}
+</style></head><body>
+<header id="hdr">
+ <h1 id="title">__TITLE__</h1>
+ <select id="dsSel" style="display:none" title="data sets in the folder"></select>
+ <span class="chip sel" id="cSel"></span>
+ <span id="chips" style="display:contents"></span>
+ <span class="sp"></span>
+ <button class="btn" id="openBtn" style="display:none" title="open a result folder">📂 Open folder</button>
+ <button class="btn" id="hdReset" title="select every cell">Select all</button>
+ <span class="menu" id="cfgMenu"><button class="btn" id="cfgBtn">⚙ Settings</button>
+  <div class="pop">
+   <button id="cfgSave">Save settings as view-config.json</button>
+   <button id="cfgLoad">Load settings from a file…</button>
+   <button id="cfgReset">Reset to defaults</button>
+   <div class="hint">Settings are kept in this browser and applied to every data set (layout, colours, dot plot rows and genes, composition rows, tests, type filters). A view-config.json in the opened folder is applied when the folder is opened.</div>
+  </div></span>
+ <a class="btn" href="#data">⤓ Data files</a>
+</header>
+<div id="landing"><div class="drop" id="drop">
+ <h2>Open a result folder</h2>
+ <p>The folder with the <code>*.view.json.gz</code> and <code>*.expr.bin</code> viewer files of a clustering; every data set in it can be chosen at the top. Files are read in this browser only.</p>
+ <button class="btn on" id="openBtn2">📂 Choose folder</button>
+ <button class="btn" id="reopenBtn" style="display:none"></button>
+ <p style="margin-top:18px">or drop the folder here</p>
+</div></div>
+<input type="file" id="dirInput" webkitdirectory multiple style="display:none">
+<input type="file" id="cfgInput" accept=".json,application/json" style="display:none">
+<div class="app" id="app">
+<aside><div id="qcBox"></div><div id="filters"></div></aside>
+<main>
+ <section class="card">
+  <div class="hd"><h2>Embedding</h2>
+   <div class="tool">
+    <label>Layout <select id="layoutSel"></select></label>
+    <label>Colour <select id="colorBy"></select></label>
+    <label>Gene <input type="text" id="gene" list="geneList" placeholder="any gene" size="11"></label>
+    <datalist id="geneList"></datalist>
+    <label>Split <select id="split"></select></label>
+    <label>Size <input type="range" id="psize" min="0.5" max="6" step="0.25"></label>
+    <label>Opacity <input type="range" id="alpha" min="0.15" max="1" step="0.05" value="0.9"></label>
+    <label>Others <select id="bg"><option value="gray">gray</option><option value="faint">faint</option><option value="hide">hidden</option></select></label>
+    <label><input type="checkbox" id="labels" checked> labels</label>
+    <span class="gbar" id="gbar"><span>0</span><i id="gramp"></i><span id="gmax"></span></span>
+   </div>
+   <span class="sp" style="flex:1"></span>
+   <button class="btn sm" id="lassoBtn" title="draw around cells to select them">◌ Lasso</button>
+   <button class="btn sm" id="lassoClr" style="display:none"></button>
+   <button class="btn sm" id="reset" title="or double-click the map">Reset view</button>
+   <button class="btn sm" id="png">PNG</button>
+  </div>
+  <div class="bd"><div class="plots" id="plots"></div>
+   <div class="hint" style="margin-top:6px">Wheel to zoom, drag to pan, double-click to reset. Left panel: click a level to toggle it, double-click to keep only it; unselected cells are drawn in gray.</div></div>
+ </section>
+ <section class="card">
+  <div class="hd"><h2>Dot plot</h2>
+   <div class="tool"><label>Rows <select id="dotRows"></select></label>
+    <label>Colour <select id="dotScale"><option value="gene">mean, scaled per gene</option><option value="abs">mean ln(1 + CP10k)</option></select></label>
+    <label>Add gene <input type="text" id="dotAdd" list="geneList" placeholder="gene + Enter" size="11"></label></div>
+   <span class="note">selected cells only · size = % expressing · click a row to keep only it</span>
+   <span class="sp" style="flex:1"></span>
+   <button class="btn sm" id="dotCsv">CSV</button><button class="btn sm" id="dotSvg">SVG</button>
+  </div>
+  <div class="bd"><div id="dotExtra"></div><div class="scroll" id="dot"></div></div>
+ </section>
+ <section class="card">
+  <div class="hd"><h2>Composition</h2>
+   <div class="tool"><label>Rows <select id="ctRows"></select></label><label>Columns <select id="ctCols"></select></label>
+    <label>Show <select id="ctPct"><option value="col">% of column</option><option value="row">% of row</option><option value="n">counts</option></select></label></div>
+   <span class="note">selected cells only</span>
+   <span class="sp" style="flex:1"></span>
+   <button class="btn sm" id="ctCsv">CSV</button>
+  </div>
+  <div class="bd"><div id="bars"></div><div class="scroll" id="ct"></div>
+   <h3 style="margin-top:18px">Test between groups <small>
+    groups <select id="tsGroup"></select> reference <select id="tsRef"></select>
+    · beta-binomial per row, samples as replicates, likelihood-ratio test, BH within each comparison · rows counted in the shares only</small>
+    <button class="btn sm" id="tsCsv" style="margin-left:8px">CSV</button></h3>
+   <div class="scroll" id="ts"></div></div>
+ </section>
+ <section class="card" id="qcCard">
+  <div class="hd"><h2>QC · mitochondrial share</h2>
+   <div class="tool"><label>Rows <select id="qcRows"></select></label><label>Columns <select id="qcCols"></select></label></div>
+   <span class="note">cells of the current category filters, before the QC filter · how many each QC setting removes, and from which types</span>
+  </div>
+  <div class="bd"><div class="scroll" id="qcHist"></div><div class="scroll" id="qcSum" style="margin-top:10px"></div><div class="scroll" id="qcTab" style="margin-top:14px"></div></div>
+ </section>
+ <section class="card" id="data">
+  <div class="hd"><h2>Data files</h2><span class="note" id="dataNote"></span></div>
+  <div class="bd"><div class="files" id="files"></div></div>
+ </section>
+</main>
+</div>
+<footer id="foot"></footer>
+<div id="tip"></div>
+<div id="busy"></div>
+<script>
+"use strict";
+const EMBED = /*DATA*/;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = n => n.toLocaleString("en-US");
+function opt(s, v, t) { const o = document.createElement("option"); o.value = v; o.textContent = t; s.appendChild(o); }
+function busy(msg) { const b = $("busy"); b.textContent = msg || ""; b.style.display = msg ? "block" : "none"; }
+// distinct colours, as written by hesjc_cells: neighbours differ, no grays
+function distinctColor(i) {
+  const FIRST = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22"];
+  if (i < FIRST.length) return FIRST[i];
+  const k = i - FIRST.length, h = (k * 137.508 + 20) % 360;
+  let l = k % 2 === 0 ? 0.42 : 0.58;
+  if (h >= 40 && h < 80) l -= 0.08;
+  const s = 0.72, c = (1 - Math.abs(2 * l - 1)) * s, hp = h / 60, x = c * (1 - Math.abs(hp % 2 - 1)), m = l - c / 2;
+  const [r, g, b] = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.min(5, Math.floor(hp))];
+  return "#" + [r, g, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("");
+}
+async function gunzip(bytes) {
+  const st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(st).arrayBuffer());
+}
+const b64 = s => { const t = atob(s), b = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i); return b; };
+
+// ---------- data set state
+let D = null, N = 0, IDS = [], LAYOUTS = [], X = null, Y = null, cats = [], catBy = {}, sel = new Uint8Array(0), nSel = 0;
+let provider = null, curLayout = 0, curGene = null, lasso = null, selVersion = 0;
+const geneCache = new Map();
+let dotExtra = [];
+
+// ---------- settings (kept in the browser, applied by name to every data set)
+const CFG_KEY = "mkview-config-v1";
+const PERSIST_FILTERS = c => !["sample", "group", "cluster"].includes(c.name) && !c.flag;
+let cfgReady = false;
+function getCfg() {
+  const cfg = {
+    layout: LAYOUTS[curLayout] ? LAYOUTS[curLayout].name : null, colorBy: $("colorBy").value, gene: curGene, split: $("split").value,
+    psize: +$("psize").value, alpha: +$("alpha").value, bg: $("bg").value, labels: $("labels").checked,
+    dotRows: $("dotRows").value, dotScale: $("dotScale").value, dotExtra,
+    ctRows: $("ctRows").value, ctCols: $("ctCols").value, ctPct: $("ctPct").value,
+    tsGroup: $("tsGroup").value, tsRef: $("tsRef").value === "" ? "" : ($("tsRef").selectedOptions[0] || {}).textContent,
+    ctOff: {}, filters: {}, qc: qcSet, qcRows: $("qcRows").value, qcCols: $("qcCols").value,
+  };
+  for (const [name, set] of Object.entries(ctOff)) if (catBy[name]) cfg.ctOff[name] = [...set].map(k => catBy[name].levels[k]);
+  cats.forEach(c => { if (PERSIST_FILTERS(c)) { const off = c.levels.filter((_, k) => !c.sel[k]); if (off.length) cfg.filters[c.name] = off; } });
+  return cfg;
+}
+let saveTimer = null;
+function saveCfg() {
+  if (!cfgReady) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { localStorage.setItem(CFG_KEY, JSON.stringify(getCfg())); } catch (e) { /* storage full or off */ } }, 200);
+}
+function loadCfg() { try { return JSON.parse(localStorage.getItem(CFG_KEY) || "null"); } catch (e) { return null; } }
+const has = (s, v) => [...s.options].some(o => o.value === String(v));
+function applyCfg(cfg) {
+  if (!cfg) return;
+  if (cfg.layout) { const k = LAYOUTS.findIndex(l => l.name === cfg.layout); if (k >= 0) setLayout(k, false); }
+  for (const id of ["split", "bg", "dotRows", "dotScale", "ctRows", "ctCols", "ctPct", "tsGroup", "qcRows", "qcCols"]) if (cfg[id] != null && has($(id), cfg[id])) $(id).value = cfg[id];
+  if (cfg.qc && typeof cfg.qc.mt === "number") qcSet = { ...cfg.qc };
+  if (cfg.psize) $("psize").value = cfg.psize;
+  if (cfg.alpha) $("alpha").value = cfg.alpha;
+  if (cfg.labels != null) $("labels").checked = cfg.labels;
+  if (Array.isArray(cfg.dotExtra)) dotExtra = cfg.dotExtra.filter(g => provider.hasGene(g));
+  if (cfg.gene && provider.hasGene(cfg.gene)) { curGene = cfg.gene; $("gene").value = cfg.gene; }
+  if (cfg.colorBy && (has($("colorBy"), cfg.colorBy))) $("colorBy").value = cfg.colorBy;
+  refOpts();
+  if (cfg.tsRef != null) { const o = [...$("tsRef").options].find(o => (cfg.tsRef === "" ? o.value === "" : o.textContent === cfg.tsRef)); if (o) $("tsRef").value = o.value; }
+  for (const k of Object.keys(ctOff)) delete ctOff[k];
+  for (const [name, levels] of Object.entries(cfg.ctOff || {})) if (catBy[name]) ctOff[name] = new Set(levels.map(l => catBy[name].levels.indexOf(l)).filter(k => k >= 0));
+  cats.forEach(c => { if (PERSIST_FILTERS(c)) { const off = new Set((cfg.filters || {})[c.name] || []); c.sel = c.levels.map(l => !off.has(l)); } });
+}
+
+// ---------- providers: embedded page or folder
+function embeddedProvider(E) {
+  const genes = new Map((E.genes || []).map(g => [g.name, { name: g.name, max: g.max, q: b64(g.q) }]));
+  return {
+    geneNames: [...genes.keys()],
+    hasGene: n => genes.has(n),
+    gene: async n => genes.get(n),
+    tables: (E.files || []).map(f => ({ name: f.name, desc: f.desc, size: f.size, get: async () => new Blob([await gunzip(b64(f.gz))], { type: "text/csv" }) })),
+    note: "embedded in this page; marker genes only",
+  };
+}
+function tsvToCsv(t) { return t.split(/\r?\n/).map(l => l.split("\t").map(v => /[",]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v).join(",")).join("\n"); }
+function folderProvider(meta, files, base) {
+  const ex = meta.expr, idx = new Map(ex.genes.map((g, i) => [g, i]));
+  const ef = files.get(base + ex.file);
+  return {
+    geneNames: ex.genes,
+    hasGene: n => idx.has(n),
+    gene: async n => {
+      const i = idx.get(n);
+      if (i === undefined || !ef) return null;
+      const raw = await gunzip(new Uint8Array(await ef.slice(ex.off[i], ex.off[i] + ex.len[i]).arrayBuffer()));
+      let p = 0;
+      const vint = () => { let v = 0, s = 1, b; do { b = raw[p++]; v += (b & 127) * s; s *= 128; } while (b & 128); return v; };
+      const m = vint(), cells = new Uint32Array(m);
+      let prev = 0;
+      for (let j = 0; j < m; j++) { prev += vint(); cells[j] = prev; }
+      const q = new Uint8Array(meta.n);
+      for (let j = 0; j < m; j++) q[cells[j]] = raw[p + j];
+      return { name: n, max: ex.max[i], q };
+    },
+    tables: (meta.tables || []).filter(t => files.has(base + t.file)).map(t => ({ name: t.name, desc: t.desc, size: t.size,
+      get: async () => new Blob([/\.tsv$/.test(t.file) ? tsvToCsv(await files.get(base + t.file).text()) : await files.get(base + t.file).text()], { type: "text/csv" }) })),
+    note: "read from the opened folder; tables downloaded as CSV",
+  };
+}
+async function getGene(n) {
+  if (geneCache.has(n)) return geneCache.get(n);
+  const g = await provider.gene(n);
+  if (g) { g.order = null; geneCache.set(n, g); if (geneCache.size > 300) geneCache.delete(geneCache.keys().next().value); }
+  return g;
+}
+
+// ---------- open a data set
+function useDataset(meta, prov) {
+  D = meta; provider = prov;
+  N = D.n; IDS = D.ids;
+  LAYOUTS = D.layouts.map(l => ({ name: l.name, x: Float64Array.from(l.x), y: Float64Array.from(l.y) }));
+  cats = D.cats.map(c => ({ ...c }));
+  catBy = {};
+  cats.forEach(c => {
+    catBy[c.name] = c;
+    c.codes = Int32Array.from(c.codes);
+    c.sel = c.levels.map(() => true);
+    c.col = c.colors || c.levels.map((_, i) => distinctColor(i));
+    c.rgb = c.col.map(toRGB);
+    c.count = new Int32Array(c.levels.length);
+    for (const k of c.codes) c.count[k]++;
+    c.nsel = new Int32Array(c.levels.length);
+  });
+  sel = new Uint8Array(N); sel0 = new Uint8Array(N); lasso = null; geneCache.clear(); dotExtra = [];
+  QC = D.qc ? { genes: Float64Array.from(D.qc.genes), umi: Float64Array.from(D.qc.umi), mt: Float64Array.from(D.qc.mt) } : null;
+  // QC metrics as colourings (scaled to their 99th percentile)
+  qcGenes = {};
+  if (QC) for (const [k, name] of [["mt", "mitochondrial %"], ["genes", "detected genes"], ["umi", "UMIs"]]) {
+    const v = QC[k], srt = Float64Array.from(v).sort(), mx = Math.max(1e-9, srt[Math.floor((srt.length - 1) * 0.99)]);
+    qcGenes[k] = { name, max: mx, q: Uint8Array.from(v, x => Math.min(255, Math.max(x > 0 ? 1 : 0, Math.round(x / mx * 255)))), order: null };
+  }
+  for (const k of Object.keys(orderCache)) delete orderCache[k];
+  labelCache.clear();
+  for (const k of Object.keys(ctOff)) delete ctOff[k];
+  document.title = D.title; $("title").textContent = D.title;
+  // controls
+  for (const id of ["layoutSel", "colorBy", "geneList", "split", "dotRows", "ctRows", "ctCols", "tsGroup"]) $(id).innerHTML = "";
+  LAYOUTS.forEach((l, k) => opt($("layoutSel"), k, l.name));
+  cats.forEach(c => opt($("colorBy"), c.name, c.name));
+  opt($("colorBy"), "#gene", "gene expression");
+  if (QC) { opt($("colorBy"), "#qc:mt", "QC: mitochondrial %"); opt($("colorBy"), "#qc:genes", "QC: detected genes"); opt($("colorBy"), "#qc:umi", "QC: UMIs"); }
+  for (const id of ["qcRows", "qcCols"]) $(id).innerHTML = "";
+  cats.forEach(c => { opt($("qcRows"), c.name, c.name); opt($("qcCols"), c.name, c.name); });
+  $("qcRows").value = catBy.type ? "type" : cats[0].name;
+  $("qcCols").value = "sample";
+  provider.geneNames.forEach(g => opt($("geneList"), g, g));
+  curGene = D.dotGenes && D.dotGenes.length ? D.dotGenes[0] : provider.geneNames[0] || null;
+  $("gene").value = curGene || "";
+  opt($("split"), "", "none");
+  cats.forEach(c => { if (c.levels.length <= 16 && c.levels.length > 1) opt($("split"), c.name, c.name); });
+  cats.forEach(c => { opt($("dotRows"), c.name, c.name); opt($("ctRows"), c.name, c.name); opt($("ctCols"), c.name, c.name); });
+  cats.forEach(c => { if (c.name !== "sample" && c.levels.length >= 2 && c.levels.length <= 30) opt($("tsGroup"), c.name, c.name); });
+  $("colorBy").value = D.colorBy || cats[0].name;
+  $("dotRows").value = D.dotRows || cats[0].name;
+  $("ctRows").value = D.dotRows || cats[0].name;
+  $("ctCols").value = cats[0].name;
+  if (catBy.group) $("tsGroup").value = "group";
+  refOpts();
+  $("psize").value = N < 3000 ? 3.5 : N < 10000 ? 2.4 : N < 40000 ? 1.8 : N < 150000 ? 1.2 : 0.8;
+  setLayout(0, false);
+  cfgReady = false;
+  qcSet = { preset: "relaxed", ...QC_PRESETS.relaxed };
+  applyCfg(pendingCfg || loadCfg());
+  pendingCfg = null;
+  cfgReady = true;
+  computeQcPass(); qcPanel();
+  chips(); buildFilters(); files();
+  $("landing").style.display = "none"; $("app").style.display = "";
+  document.querySelectorAll("#hdr .chip, #hdReset, #hdr a.btn").forEach(e => e.style.display = "");
+  refresh();
+}
+let pendingCfg = null;
+
+// ---------- QC filter (per-cell genes / UMIs / mitochondrial share written by hesjc_cells)
+let QC = null, qcPass = null, sel0 = new Uint8Array(0);
+const QC_PRESETS = {
+  none: { label: "no QC filter", mt: 100, gmin: 0, gmax: 0 },
+  relaxed: { label: "relaxed: mt < 30 %, genes > 200", mt: 30, gmin: 200, gmax: 0 },
+  strict: { label: "strict: mt < 15 %, 300 < genes < 6000", mt: 15, gmin: 300, gmax: 6000 },
+};
+let qcSet = { preset: "relaxed", ...QC_PRESETS.relaxed };
+function computeQcPass() {
+  if (!QC) { qcPass = null; return; }
+  qcPass = new Uint8Array(N);
+  for (let i = 0; i < N; i++) qcPass[i] = (qcSet.mt >= 100 || QC.mt[i] < qcSet.mt) && QC.genes[i] > qcSet.gmin && (!qcSet.gmax || QC.genes[i] < qcSet.gmax) ? 1 : 0;
+}
+function qcPanel() {
+  const box = $("qcBox");
+  if (!QC) { box.innerHTML = ""; return; }
+  box.innerHTML = `<details class="f" open><summary>QC filter<span class="cnt" id="qcCnt"></span></summary><div class="fb">
+    <div class="row"><select id="qcPreset" style="width:100%">${Object.entries(QC_PRESETS).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join("")}<option value="custom">custom</option></select></div>
+    <div class="tool" style="gap:6px 10px;margin-top:6px">
+     <label>mt % &lt; <input type="number" id="qcMt" min="1" max="100" step="1" style="width:56px"></label>
+     <label>genes &gt; <input type="number" id="qcGmin" min="0" step="50" style="width:66px"></label>
+     <label>genes &lt; <input type="number" id="qcGmax" min="0" step="500" style="width:70px" placeholder="none"></label>
+    </div><div class="hint" style="margin-top:4px">Applies to every plot and table; the QC card below shows what it removes.</div></div></details>`;
+  $("qcPreset").value = qcSet.preset;
+  $("qcMt").value = qcSet.mt; $("qcGmin").value = qcSet.gmin; $("qcGmax").value = qcSet.gmax || "";
+  $("qcPreset").onchange = () => {
+    const p = QC_PRESETS[$("qcPreset").value];
+    if (p) { qcSet = { preset: $("qcPreset").value, mt: p.mt, gmin: p.gmin, gmax: p.gmax }; $("qcMt").value = p.mt; $("qcGmin").value = p.gmin; $("qcGmax").value = p.gmax || ""; }
+    computeQcPass(); refresh();
+  };
+  const custom = () => {
+    qcSet = { preset: "custom", mt: +$("qcMt").value || 100, gmin: +$("qcGmin").value || 0, gmax: +$("qcGmax").value || 0 };
+    $("qcPreset").value = "custom";
+    computeQcPass(); refresh();
+  };
+  ["qcMt", "qcGmin", "qcGmax"].forEach(id => $(id).onchange = custom);
+}
+
+// ---------- selection: category filters and lasso (sel0), then QC (sel)
+function updateSel() {
+  nSel = 0;
+  cats.forEach(c => c.nsel.fill(0));
+  if (sel0.length !== N) sel0 = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    let ok = 1;
+    if (lasso && !lasso[i]) ok = 0;
+    else for (const c of cats) if (!c.sel[c.codes[i]]) { ok = 0; break; }
+    sel0[i] = ok;
+    if (ok && qcPass && !qcPass[i]) ok = 0;
+    sel[i] = ok;
+    if (ok) { nSel++; for (const c of cats) c.nsel[c.codes[i]]++; }
+  }
+  if (QC) { const all = sel0.reduce((a, b) => a + b, 0); $("qcCnt") && ($("qcCnt").textContent = all - nSel ? `−${fmt(all - nSel)}` : "none removed"); }
+}
+
+// ---------- QC evaluation: mitochondrial distribution per sample, share removed by row x column
+function qcCard() {
+  if (!QC) { $("qcCard").style.display = "none"; return; }
+  $("qcCard").style.display = "";
+  const sc = catBy.sample, S = sc.levels.length;
+  // distribution of mt % per sample (cells of the category filters)
+  const vals = Array.from({ length: S }, () => []);
+  for (let i = 0; i < N; i++) if (sel0[i]) vals[sc.codes[i]].push(QC.mt[i]);
+  const all = vals.flat().sort((a, b) => a - b);
+  const xmax = Math.min(100, Math.max(20, Math.ceil((all[Math.floor(all.length * 0.995)] || 20) / 5) * 5));
+  const bw = xmax / 80, W = 760, H = 220, L = 46, B = 30, T = 14;
+  const dens = vals.map(v => { const h = new Float64Array(80); v.forEach(x => h[Math.min(79, Math.floor(x / bw))]++); return Array.from(h, c => v.length ? c / v.length : 0); });
+  const ymax = Math.max(1e-9, ...dens.flat());
+  const X = x => L + (x / xmax) * (W - L - 150), Yy = y => T + (1 - y / ymax) * (H - T - B);
+  let s = `<svg width="${W}" height="${H}" font-family="system-ui,sans-serif" font-size="11">`;
+  for (let t = 0; t <= xmax; t += xmax > 50 ? 10 : 5) s += `<line x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}" stroke="#eef0f3"/><text x="${X(t)}" y="${H - B + 14}" text-anchor="middle" fill="#6b7280">${t}</text>`;
+  s += `<text x="${(L + W - 150) / 2}" y="${H - 2}" text-anchor="middle" fill="#6b7280">mitochondrial % of UMIs</text><text transform="translate(12,${(T + H - B) / 2}) rotate(-90)" text-anchor="middle" fill="#6b7280">share of cells</text>`;
+  dens.forEach((d, k) => {
+    if (!vals[k].length) return;
+    s += `<polyline fill="none" stroke="${sc.col[k]}" stroke-width="1.8" points="${d.map((y, j) => `${X((j + 0.5) * bw).toFixed(1)},${Yy(y).toFixed(1)}`).join(" ")}"/>`;
+  });
+  if (qcSet.mt < 100) s += `<line x1="${X(qcSet.mt)}" x2="${X(qcSet.mt)}" y1="${T}" y2="${H - B}" stroke="#dc2626" stroke-dasharray="5 3" stroke-width="1.5"/><text x="${X(qcSet.mt) + 4}" y="${T + 10}" fill="#dc2626">${qcSet.mt} %</text>`;
+  vals.forEach((v, k) => { if (!v.length) return; const m = v.slice().sort((a, b) => a - b)[v.length >> 1]; s += `<rect x="${W - 140}" y="${T + k * 17}" width="10" height="10" rx="2" fill="${sc.col[k]}"/><text x="${W - 125}" y="${T + 9 + k * 17}">${esc(sc.levels[k])} · median ${m.toFixed(1)} %</text>`; });
+  s += "</svg>";
+  $("qcHist").innerHTML = s;
+  // per sample summary
+  let h = `<table class="ct"><tr><th class="l">sample</th><th>cells</th><th>median mt %</th><th>median genes</th><th>removed by mt</th><th>by genes</th><th>removed in all</th></tr>`;
+  for (let k = 0; k < S; k++) {
+    let n = 0, bm = 0, bg = 0, rm = 0; const g = [];
+    for (let i = 0; i < N; i++) if (sel0[i] && sc.codes[i] === k) {
+      n++; g.push(QC.genes[i]);
+      const m = !(qcSet.mt >= 100 || QC.mt[i] < qcSet.mt), gg = !(QC.genes[i] > qcSet.gmin && (!qcSet.gmax || QC.genes[i] < qcSet.gmax));
+      bm += m; bg += gg; rm += m || gg;
+    }
+    if (!n) continue;
+    g.sort((a, b) => a - b);
+    const pc = v => `${fmt(v)}<span class="p">${(100 * v / n).toFixed(1)}%</span>`;
+    h += `<tr><td class="l"><span class="sw" style="display:inline-block;vertical-align:-1px;margin-right:6px;background:${sc.col[k]}"></span>${esc(sc.levels[k])}</td><td>${fmt(n)}</td><td>${vals[k].slice().sort((a, b) => a - b)[vals[k].length >> 1].toFixed(1)}</td><td>${fmt(g[n >> 1])}</td><td>${pc(bm)}</td><td>${pc(bg)}</td><td style="background:rgba(220,38,38,${Math.min(0.4, rm / n * 0.8).toFixed(3)})">${pc(rm)}</td></tr>`;
+  }
+  $("qcSum").innerHTML = h + "</table>";
+  // share removed by row x column: does the filter take more of some types, or of one group?
+  const rc = catBy[$("qcRows").value] || catBy.type || cats[0], cc = catBy[$("qcCols").value] || sc, nc = cc.levels.length;
+  const tot = new Float64Array(rc.levels.length * nc), rem = new Float64Array(rc.levels.length * nc);
+  for (let i = 0; i < N; i++) if (sel0[i]) { const o = rc.codes[i] * nc + cc.codes[i]; tot[o]++; if (!qcPass[i]) rem[o]++; }
+  const cols = [...Array(nc).keys()].filter(k => rc.levels.some((_, r) => tot[r * nc + k] > 0));
+  let t = `<table class="ct"><tr><th class="l">removed: ${esc(rc.name)} \\ ${esc(cc.name)}</th>` + cols.map(k => `<th>${esc(cc.levels[k])}</th>`).join("") + "</tr>";
+  rc.levels.forEach((lv, r) => {
+    if (!cols.some(k => tot[r * nc + k] > 0)) return;
+    t += `<tr><td class="l"><span class="sw" style="display:inline-block;vertical-align:-1px;margin-right:6px;background:${rc.col[r]}"></span>${esc(lv)}</td>` + cols.map(k => {
+      const n = tot[r * nc + k], v = rem[r * nc + k];
+      return n ? `<td style="background:rgba(220,38,38,${Math.min(0.45, v / n * 0.9).toFixed(3)})" title="${fmt(v)} of ${fmt(n)} removed">${(100 * v / n).toFixed(1)}%<span class="p">${fmt(n)}</span></td>` : "<td>–</td>";
+    }).join("") + "</tr>";
+  });
+  $("qcTab").innerHTML = t + `</table><div class="hint" style="margin-top:6px">Percent of the cells of each row and column removed by the current QC setting (small number: cells before QC). Rows removed far more in one column than another make the composition after QC differ for a technical reason.</div>`;
+}
+
+// ---------- header
+function chips() {
+  const h = [`<span class="chip"><b>${fmt(N)}</b> cells</span>`];
+  cats.forEach(c => { if (!c.flag && c.levels.length > 1 && c.levels.length < 200) h.push(`<span class="chip"><b>${c.levels.length}</b> ${esc(c.name)}${/s$/.test(c.name) ? "" : "s"}</span>`); });
+  const fl = cats.find(c => c.flag);
+  if (fl && fl.count[1]) h.push(`<span class="chip" title="${esc(fl.levels[1])}"><b>${fmt(fl.count[1])}</b> cells of a type rare in their cluster</span>`);
+  $("chips").innerHTML = h.join("");
+  $("foot").textContent = D.note || "";
+}
+
+// ---------- side filters
+function buildFilters() {
+  const f = $("filters");
+  f.innerHTML = "";
+  cats.forEach((c, ci) => {
+    const d = document.createElement("details");
+    d.className = "f";
+    d.open = c.levels.length <= 40;
+    d.innerHTML = `<summary>${esc(c.name)}<span class="cnt" data-sum="${ci}"></span></summary>
+      <div class="fb"><div class="acts"><span data-a="all">all</span><span data-a="none">none</span><span data-a="inv">invert</span>
+      ${c.levels.length > 12 ? '<input type="text" placeholder="filter…">' : ""}</div><div class="lvs"></div></div>`;
+    const box = d.querySelector(".lvs");
+    c.rows = c.levels.map((lv, k) => {
+      const r = document.createElement("div");
+      r.className = "lv";
+      r.title = "click: toggle · double-click: only this";
+      r.innerHTML = `<span class="sw" style="background:${c.col[k]}"></span><span class="nm">${esc(lv)}</span><span class="n"></span>`;
+      let timer = null;
+      r.onclick = () => { if (timer) return; timer = setTimeout(() => { timer = null; c.sel[k] = !c.sel[k]; refresh(); }, 230); };
+      r.ondblclick = () => { clearTimeout(timer); timer = null; c.sel = c.sel.map((_, j) => j === k); refresh(); };
+      box.appendChild(r);
+      return r;
+    });
+    d.querySelectorAll(".acts span").forEach(b => b.onclick = () => {
+      const a = b.dataset.a;
+      c.sel = c.sel.map(v => a === "all" ? true : a === "none" ? false : !v);
+      refresh();
+    });
+    const fi = d.querySelector(".acts input");
+    if (fi) fi.oninput = () => { const q = fi.value.toLowerCase(); c.rows.forEach((r, k) => r.style.display = c.levels[k].toLowerCase().includes(q) ? "" : "none"); };
+    f.appendChild(d);
+  });
+}
+function updateFilters() {
+  $("cSel").innerHTML = `<b>${fmt(nSel)}</b> of ${fmt(N)} selected`;
+  cats.forEach((c, ci) => {
+    const on = c.sel.filter(Boolean).length;
+    document.querySelector(`[data-sum="${ci}"]`).textContent = on === c.levels.length ? "all" : `${on} / ${c.levels.length}`;
+    c.rows.forEach((r, k) => {
+      r.classList.toggle("off", !c.sel[k]);
+      r.querySelector(".n").textContent = c.nsel[k] === c.count[k] ? fmt(c.count[k]) : `${fmt(c.nsel[k])} / ${fmt(c.count[k])}`;
+    });
+  });
+  $("lassoClr").style.display = lasso ? "" : "none";
+  if (lasso) $("lassoClr").textContent = `✕ lasso (${fmt(lasso.reduce((a, b) => a + b, 0))})`;
+}
+
+// ---------- colour
+const STOPS = [[226,228,233],[254,224,144],[253,174,97],[244,109,67],[215,48,39],[120,0,40]];
+function rampRGB(t) {
+  const x = Math.min(1, Math.max(0, t)) * (STOPS.length - 1), i = Math.min(STOPS.length - 2, Math.floor(x)), f = x - i;
+  return STOPS[i].map((v, j) => Math.round(v + (STOPS[i + 1][j] - v) * f));
+}
+const ramp = t => `rgb(${rampRGB(t).join(",")})`;
+$("gramp").style.background = `linear-gradient(90deg,${[0, .2, .4, .6, .8, 1].map(ramp).join(",")})`;
+function toRGB(s) {
+  if (s[0] === "#") { const v = parseInt(s.length === 4 ? s.slice(1).replace(/./g, x => x + x) : s.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; }
+  return s.match(/\d+/g).slice(0, 3).map(Number);
+}
+const RAMP_RGB = Array.from({ length: 256 }, (_, i) => rampRGB(i / 255));
+const GRAY = [201, 206, 214];
+
+// ---------- embedding geometry
+let bx0, bx1, by0, by1, ASPECT;
+const view = { cx: 0, cy: 0, zoom: 1 };
+function bounds() {
+  const q = (a, p) => a[Math.min(a.length - 1, Math.max(0, Math.floor(p * (a.length - 1))))];
+  const xs = Float64Array.from(X).sort(), ys = Float64Array.from(Y).sort();
+  const lo = N > 2000 ? 0.002 : 0, hi = 1 - lo;
+  bx0 = q(xs, lo); bx1 = q(xs, hi); by0 = q(ys, lo); by1 = q(ys, hi);
+  const px = (bx1 - bx0) * 0.05 || 1, py = (by1 - by0) * 0.05 || 1;
+  bx0 = Math.min(bx0 - px, xs[0] - px * 0.2); bx1 = Math.max(bx1 + px, xs[N - 1] + px * 0.2);
+  by0 = Math.min(by0 - py, ys[0] - py * 0.2); by1 = Math.max(by1 + py, ys[N - 1] + py * 0.2);
+  ASPECT = Math.min(1.1, Math.max(0.55, (by1 - by0) / (bx1 - bx0)));
+  Object.assign(view, { cx: (bx0 + bx1) / 2, cy: (by0 + by1) / 2, zoom: 1 });
+}
+function setLayout(k, redraw = true) {
+  curLayout = k; $("layoutSel").value = k;
+  X = LAYOUTS[k].x; Y = LAYOUTS[k].y;
+  bounds(); labelCache.clear();
+  if (redraw) { layout(); draw(); saveCfg(); }
+}
+let facets = [];
+let dpr = window.devicePixelRatio || 1;
+function layout() {
+  dpr = window.devicePixelRatio || 1;
+  const sp = $("split").value;
+  let ks = [null];
+  splitCodes = sp ? catBy[sp].codes : null;
+  if (sp) { const c = catBy[sp]; ks = c.levels.map((_, k) => k).filter(k => c.sel[k] && c.count[k] > 0); if (!ks.length) ks = [null]; }
+  const box = $("plots");
+  const W = box.clientWidth || 900;
+  const cols = ks.length === 1 ? 1 : Math.min(ks.length, W > 1250 ? 3 : 2);
+  box.style.gridTemplateColumns = `repeat(${cols},minmax(0,1fr))`;
+  const fw = Math.floor((W - 12 * (cols - 1)) / cols);
+  let fh = Math.round(fw * ASPECT);
+  if (cols === 1) fh = Math.min(fh, Math.max(380, Math.round(window.innerHeight * 0.74)));
+  box.innerHTML = "";
+  facets = ks.map(k => {
+    const d = document.createElement("div");
+    d.className = "facet";
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(fw * dpr); cv.height = Math.round(fh * dpr);
+    cv.style.width = fw + "px"; cv.style.height = fh + "px";
+    const ov = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    ov.setAttribute("class", "ov"); ov.setAttribute("width", fw); ov.setAttribute("height", fh);
+    d.append(cv, ov);
+    const f = { cv, ov, k, w: fw, h: fh, sx: new Float32Array(N), sy: new Float32Array(N), box: d };
+    if (k !== null) {
+      const t = document.createElement("div"); t.className = "t"; t.textContent = `${sp}: ${catBy[sp].levels[k]}`; d.appendChild(t);
+      const n = document.createElement("div"); n.className = "k"; d.appendChild(n); f.cnt = n;
+    }
+    box.appendChild(d);
+    attach(f);
+    return f;
+  });
+}
+function scaleOf(f) { return Math.min(f.w / (bx1 - bx0), f.h / (by1 - by0)) * view.zoom; }
+function project(f) {
+  const s = scaleOf(f), ox = f.w / 2, oy = f.h / 2;
+  for (let i = 0; i < N; i++) { f.sx[i] = (X[i] - view.cx) * s + ox; f.sy[i] = oy - (Y[i] - view.cy) * s; }
+}
+let splitCodes = null;
+function inFacet(f, i) { return f.k === null || splitCodes[i] === f.k; }
+const orderCache = {};
+function catOrder(c) {
+  if (!orderCache[c.name]) {
+    const rank = Array.from(c.count.keys()).sort((a, b) => c.count[b] - c.count[a]);
+    const pos = new Int32Array(c.levels.length); rank.forEach((k, r) => pos[k] = r);
+    orderCache[c.name] = Int32Array.from({ length: N }, (_, i) => i).sort((a, b) => pos[c.codes[a]] - pos[c.codes[b]]);
+  }
+  return orderCache[c.name];
+}
+function geneOrder(g) {
+  if (!g.order) g.order = Int32Array.from({ length: N }, (_, i) => i).sort((a, b) => g.q[a] - g.q[b]);
+  return g.order;
+}
+let colorGene = null, qcGenes = {};
+function colorMode() {
+  const v = $("colorBy").value;
+  if (v === "#gene" && colorGene) return { g: colorGene };
+  if (v.startsWith("#qc:") && qcGenes[v.slice(4)]) return { g: qcGenes[v.slice(4)] };
+  return { c: catBy[v] || cats[0] };
+}
+const diskCache = {};
+function disk(rr) {
+  const key = rr.toFixed(3);
+  if (diskCache[key]) return diskCache[key];
+  const R = Math.ceil(rr + 0.5), dx = [], dy = [], w = [];
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+    let c = Math.min(1, Math.max(0, rr + 0.5 - Math.hypot(x, y)));
+    if (x === 0 && y === 0) c = Math.max(c, 0.85);
+    if (c > 0.02) { dx.push(x); dy.push(y); w.push(c); }
+  }
+  return diskCache[key] = { dx: Int32Array.from(dx), dy: Int32Array.from(dy), w: Float32Array.from(w), n: w.length };
+}
+const labelCache = new Map();
+function labelAnchors(f, c) {
+  const key = `${selVersion}|${c.name}|${$("split").value}|${f.k}|${curLayout}`;
+  let a = labelCache.get(key);
+  if (a) return a;
+  const L = c.levels.length, xs = Array.from({ length: L }, () => []), ys = Array.from({ length: L }, () => []);
+  for (let i = 0; i < N; i++) if (sel[i] && inFacet(f, i)) { xs[c.codes[i]].push(X[i]); ys[c.codes[i]].push(Y[i]); }
+  const med = v => { v.sort((p, q) => p - q); return v[v.length >> 1]; };
+  a = [];
+  for (let k = 0; k < L; k++) if (xs[k].length >= Math.max(5, nSel * 0.002)) a.push({ k, n: xs[k].length, x: med(xs[k]), y: med(ys[k]) });
+  a.sort((p, q) => q.n - p.n);
+  if (labelCache.size > 50) labelCache.clear();
+  labelCache.set(key, a);
+  return a;
+}
+// the gene to colour by is loaded before drawing
+async function colourGeneReady() {
+  if ($("colorBy").value !== "#gene" || !curGene) return;
+  if (!colorGene || colorGene.name !== curGene) { busy(`loading ${curGene}…`); colorGene = await getGene(curGene); busy(""); }
+}
+function draw() {
+  if (!D) return;
+  const m = colorMode(), r = +$("psize").value / 2 + 0.25, alpha = +$("alpha").value, bg = $("bg").value;
+  $("gbar").style.display = m.g ? "flex" : "none";
+  if (m.g) $("gmax").textContent = `${m.g.max.toFixed(2)} ${m.g.name}`;
+  const order = m.g ? geneOrder(m.g) : catOrder(m.c);
+  const { dx, dy, w: cw, n: nd } = disk(r * dpr);
+  const bga = bg === "faint" ? 0.22 : 0.55;
+  for (const f of facets) {
+    project(f);
+    const ctx = f.cv.getContext("2d");
+    const W = f.cv.width, H = f.cv.height;
+    if (!f.img || f.img.width !== W || f.img.height !== H) f.img = ctx.createImageData(W, H);
+    const px = f.img.data;
+    px.fill(255);
+    const put = (i, rgb, a) => {
+      const cx = Math.round(f.sx[i] * dpr), cy = Math.round(f.sy[i] * dpr);
+      if (cx < -4 || cy < -4 || cx > W + 4 || cy > H + 4) return;
+      const r0 = rgb[0], g0 = rgb[1], b0 = rgb[2];
+      for (let t = 0; t < nd; t++) {
+        const x = cx + dx[t], y = cy + dy[t];
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const o = (y * W + x) << 2, aa = a * cw[t];
+        px[o] += (r0 - px[o]) * aa; px[o + 1] += (g0 - px[o + 1]) * aa; px[o + 2] += (b0 - px[o + 2]) * aa;
+      }
+    };
+    let shown = 0;
+    if (bg !== "hide") for (let i = 0; i < N; i++) if (!(sel[i] && inFacet(f, i))) put(i, GRAY, bga);
+    if (m.g) { for (const i of order) if (sel[i] && inFacet(f, i)) { shown++; put(i, RAMP_RGB[m.g.q[i]], alpha); } }
+    else { const cc = m.c.codes, rgb = m.c.rgb; for (const i of order) if (sel[i] && inFacet(f, i)) { shown++; put(i, rgb[cc[i]], alpha); } }
+    ctx.putImageData(f.img, 0, 0);
+    if (f.cnt) f.cnt.textContent = fmt(shown) + " cells";
+    if (!m.g && $("labels").checked && m.c.levels.length <= 60) {
+      const s = scaleOf(f);
+      ctx.font = `600 ${12 * dpr}px system-ui,sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.lineJoin = "round"; ctx.lineWidth = 3.5 * dpr; ctx.strokeStyle = "rgba(255,255,255,.92)"; ctx.fillStyle = "#1c2230";
+      const boxes = [];
+      for (const l of labelAnchors(f, m.c)) {
+        const x = ((l.x - view.cx) * s + f.w / 2) * dpr, y = (f.h / 2 - (l.y - view.cy) * s) * dpr;
+        const tw = ctx.measureText(m.c.levels[l.k]).width + 6 * dpr, th = 16 * dpr;
+        const b = [x - tw / 2, y - th / 2, x + tw / 2, y + th / 2];
+        if (boxes.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1])) continue;
+        boxes.push(b);
+        ctx.strokeText(m.c.levels[l.k], x, y); ctx.fillText(m.c.levels[l.k], x, y);
+      }
+      ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+    }
+    ctx.font = `${11 * dpr}px system-ui,sans-serif`; ctx.fillStyle = "#9aa1ad";
+    ctx.fillText(LAYOUTS[curLayout].name, 10 * dpr, H - 8 * dpr);
+  }
+}
+let pending = false;
+function schedule() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } }
+
+// ---------- interaction: zoom, pan, hover, lasso
+let drag = null, lassoMode = false, path = null;
+function attach(f) {
+  const cv = f.cv;
+  cv.classList.toggle("lasso", lassoMode);
+  cv.addEventListener("wheel", e => {
+    e.preventDefault();
+    const rc = cv.getBoundingClientRect(), px = e.clientX - rc.left, py = e.clientY - rc.top;
+    const s = scaleOf(f), mx = view.cx + (px - f.w / 2) / s, my = view.cy - (py - f.h / 2) / s;
+    view.zoom = Math.min(400, Math.max(0.4, view.zoom * Math.exp(-e.deltaY * 0.0015)));
+    const s2 = scaleOf(f);
+    view.cx = mx - (px - f.w / 2) / s2; view.cy = my + (py - f.h / 2) / s2;
+    schedule();
+  }, { passive: false });
+  cv.addEventListener("mousedown", e => {
+    const rc = cv.getBoundingClientRect();
+    if (lassoMode) { path = { f, pts: [[e.clientX - rc.left, e.clientY - rc.top]] }; return; }
+    drag = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, f };
+    cv.style.cursor = "grabbing";
+  });
+  cv.addEventListener("dblclick", () => { Object.assign(view, { cx: (bx0 + bx1) / 2, cy: (by0 + by1) / 2, zoom: 1 }); schedule(); });
+  cv.addEventListener("mousemove", e => hover(e, f));
+  cv.addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
+}
+window.addEventListener("mousemove", e => {
+  if (path) {
+    const rc = path.f.cv.getBoundingClientRect();
+    path.pts.push([e.clientX - rc.left, e.clientY - rc.top]);
+    path.f.ov.innerHTML = `<polygon points="${path.pts.map(p => p.join(",")).join(" ")}" fill="rgba(37,99,235,.08)" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+    return;
+  }
+  if (!drag) return;
+  const s = scaleOf(drag.f);
+  view.cx = drag.cx - (e.clientX - drag.x) / s; view.cy = drag.cy + (e.clientY - drag.y) / s;
+  schedule();
+});
+window.addEventListener("mouseup", () => {
+  if (drag) { drag.f.cv.style.cursor = ""; drag = null; }
+  if (path) {
+    const { f, pts } = path;
+    path = null; f.ov.innerHTML = "";
+    if (pts.length > 3) {
+      const m = new Uint8Array(N);
+      let any = 0;
+      for (let i = 0; i < N; i++) {
+        if (!inFacet(f, i)) continue;
+        const x = f.sx[i], y = f.sy[i];
+        let inside = false;
+        for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+          const [xa, ya] = pts[a], [xb, yb] = pts[b];
+          if ((ya > y) !== (yb > y) && x < (xb - xa) * (y - ya) / (yb - ya) + xa) inside = !inside;
+        }
+        if (inside && sel[i]) { m[i] = 1; any++; }
+      }
+      if (any) lasso = m;
+    }
+    setLasso(false);
+    refresh();
+  }
+});
+function setLasso(on) {
+  lassoMode = on;
+  $("lassoBtn").classList.toggle("on", on);
+  facets.forEach(f => f.cv.classList.toggle("lasso", on));
+}
+let hoverEv = null;
+function hover(e, f) {
+  if (drag || path) return;
+  const first = !hoverEv;
+  hoverEv = { e, f };
+  if (!first) return;
+  requestAnimationFrame(() => {
+    const { e: ev, f: ff } = hoverEv; hoverEv = null;
+    const rc = ff.cv.getBoundingClientRect(), px = ev.clientX - rc.left, py = ev.clientY - rc.top;
+    let best = -1, bd = 64;
+    for (let i = 0; i < N; i++) {
+      if (!sel[i] || !inFacet(ff, i)) continue;
+      const dx = ff.sx[i] - px, dy = ff.sy[i] - py, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = i; }
+    }
+    const t = $("tip");
+    if (best < 0) { t.style.display = "none"; return; }
+    let h = `<div class="id">${esc(IDS[best])}</div>` + cats.map(c => `<div class="r"><span class="k">${esc(c.name)}</span><span class="sw" style="background:${c.col[c.codes[best]]}"></span>${esc(c.levels[c.codes[best]])}</div>`).join("");
+    const m = colorMode();
+    if (m.g && $("colorBy").value === "#gene") h += `<div class="r"><span class="k">${esc(m.g.name)}</span>${(m.g.q[best] / 255 * m.g.max).toFixed(2)}</div>`;
+    if (QC) h += `<div class="r"><span class="k">QC</span>${fmt(QC.genes[best])} genes · ${fmt(QC.umi[best])} UMIs · mt ${QC.mt[best].toFixed(1)} %${qcPass[best] ? "" : ' · <b style="color:#dc2626">filtered</b>'}</div>`;
+    t.innerHTML = h; t.style.display = "block";
+    const tw = t.offsetWidth, th = t.offsetHeight;
+    t.style.left = Math.min(ev.clientX + 14, window.innerWidth - tw - 8) + "px";
+    t.style.top = Math.min(ev.clientY + 12, window.innerHeight - th - 8) + "px";
+  });
+}
+
+// ---------- dot plot
+function dotNames() { return [...(D.dotGenes || []), ...dotExtra.filter(g => !(D.dotGenes || []).includes(g))]; }
+async function dotGenesLoaded() {
+  const names = dotNames(), out = [];
+  const missing = names.filter(n => !geneCache.has(n)).length;
+  if (missing > 3) busy(`loading ${missing} genes…`);
+  for (const n of names) { const g = await getGene(n); if (g) out.push(g); }
+  busy("");
+  return out;
+}
+function dotData(genes) {
+  const rc = catBy[$("dotRows").value], nr = rc.levels.length, ng = genes.length;
+  const n = new Float64Array(nr), sum = new Float64Array(nr * ng), det = new Float64Array(nr * ng);
+  for (let i = 0; i < N; i++) {
+    if (!sel[i]) continue;
+    const r = rc.codes[i]; n[r]++;
+    const o = r * ng;
+    for (let j = 0; j < ng; j++) { const q = genes[j].q[i]; if (q) { sum[o + j] += q / 255 * genes[j].max; det[o + j]++; } }
+  }
+  const rows = [...Array(nr).keys()].filter(r => n[r] > 0);
+  return { rc, rows, n, ng, mean: (r, j) => sum[r * ng + j] / n[r], pct: (r, j) => det[r * ng + j] / n[r] };
+}
+let dotVersion = 0;
+async function dotplot() {
+  const v = ++dotVersion;
+  $("dotExtra").innerHTML = dotExtra.length ? "Added: " + dotExtra.map((g, k) => `<span class="gtag">${esc(g)}<b data-k="${k}" title="remove">✕</b></span>`).join("") : "";
+  $("dotExtra").querySelectorAll(".gtag b").forEach(b => b.onclick = () => { dotExtra.splice(+b.dataset.k, 1); saveCfg(); dotplot(); });
+  const genes = await dotGenesLoaded();
+  if (v !== dotVersion) return;
+  if (!genes.length) { $("dot").textContent = "No genes: add one above."; return; }
+  const d = dotData(genes), { rc, rows, ng } = d;
+  const cs = 17, R = cs / 2 - 0.5;
+  const lw = Math.max(90, Math.min(260, 7 * Math.max(...rows.map(r => (rc.levels[r] + " (" + d.n[r] + ")").length)) + 22));
+  const sets = (D.sets || []).slice();
+  const nBase = (D.dotGenes || []).length;
+  if (genes.length > nBase) sets.push({ name: "added", start: nBase, len: genes.length - nBase });
+  const top = 64 + (sets.length ? 64 : 0), left = lw;
+  const W = left + ng * cs + 170, H = top + rows.length * cs + 16;
+  const abs = $("dotScale").value === "abs";
+  const allMax = Math.max(1e-9, ...genes.map((_, j) => Math.max(1e-9, ...rows.map(r => d.mean(r, j)))));
+  const gmax = genes.map((_, j) => abs ? allMax : Math.max(1e-9, ...rows.map(r => d.mean(r, j))));
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="system-ui,sans-serif">`;
+  s += `<defs><linearGradient id="lg"><stop offset="0" stop-color="${ramp(0.12)}"/><stop offset=".5" stop-color="${ramp(0.56)}"/><stop offset="1" stop-color="${ramp(1)}"/></linearGradient></defs>`;
+  sets.forEach((st, si) => {
+    const a = left + st.start * cs, b = a + st.len * cs;
+    let col = "#9aa1ad";
+    for (const cc of [catBy.type, catBy.subtype]) { const k = cc ? cc.levels.indexOf(st.name) : -1; if (k >= 0) { col = cc.col[k]; break; } }
+    s += `<rect x="${a}" y="${top}" width="${b - a}" height="${rows.length * cs}" fill="${si % 2 ? "#ffffff" : "#f7f8fa"}"/>`;
+    s += `<rect x="${a + 1}" y="${top - 62}" width="${b - a - 2}" height="4" rx="2" fill="${col}"/>`;
+    s += `<text transform="translate(${(a + b) / 2},${top - 66}) rotate(-35)" font-weight="600">${esc(st.name)}</text>`;
+  });
+  genes.forEach((g, j) => { s += `<text transform="translate(${left + j * cs + cs / 2 + 4},${top - 5}) rotate(-60)" font-style="italic">${esc(g.name)}</text>`; });
+  rows.forEach((r, y) => {
+    const cy = top + y * cs + cs / 2;
+    s += `<line x1="${left}" x2="${left + ng * cs}" y1="${cy}" y2="${cy}" stroke="#eef0f3"/>`;
+    s += `<circle cx="${left - lw + 10}" cy="${cy}" r="4.5" fill="${rc.col[r]}"/>`;
+    s += `<text class="rl" data-r="${r}" x="${left - 8}" y="${cy + 4}" text-anchor="end">${esc(rc.levels[r])} <tspan fill="#9aa1ad">(${d.n[r]})</tspan></text>`;
+    for (let j = 0; j < ng; j++) {
+      const p = d.pct(r, j);
+      if (p <= 0) continue;
+      const mv = d.mean(r, j), t = mv / gmax[j];
+      s += `<circle cx="${left + j * cs + cs / 2}" cy="${cy}" r="${Math.max(0.7, Math.sqrt(p) * R).toFixed(2)}" fill="${ramp(0.12 + 0.88 * t)}"><title>${esc(rc.levels[r])} · ${esc(genes[j].name)}: ${(100 * p).toFixed(1)}% expressing, mean ${mv.toFixed(2)}</title></circle>`;
+    }
+  });
+  const lx = left + ng * cs + 26;
+  s += `<text x="${lx}" y="${top + 4}" font-weight="600">% expressing</text>`;
+  [0.1, 0.25, 0.5, 0.75, 1].forEach((p, k) => { s += `<circle cx="${lx + 9}" cy="${top + 20 + k * 19}" r="${Math.sqrt(p) * R}" fill="#8a919c"/><text x="${lx + 24}" y="${top + 24 + k * 19}">${p * 100}%</text>`; });
+  const gy = top + 130;
+  s += `<text x="${lx}" y="${gy}" font-weight="600">${abs ? "mean ln(1+CP10k)" : "mean / gene max"}</text><rect x="${lx}" y="${gy + 8}" width="110" height="10" rx="2" fill="url(#lg)"/><text x="${lx}" y="${gy + 32}">0</text><text x="${lx + 110}" y="${gy + 32}" text-anchor="end">${abs ? allMax.toFixed(1) : "1"}</text>`;
+  s += "</svg>";
+  $("dot").innerHTML = s;
+  $("dot").querySelectorAll(".rl").forEach(t => t.onclick = () => { const r = +t.dataset.r; rc.sel = rc.sel.map((_, k) => k === r); refresh(); });
+}
+async function dotCsv() {
+  const genes = await dotGenesLoaded(), d = dotData(genes), L = [["row", "cells", "gene", "pct_expressing", "mean_log_expr"]];
+  d.rows.forEach(r => genes.forEach((g, j) => L.push([d.rc.levels[r], d.n[r], g.name, d.pct(r, j).toFixed(4), d.mean(r, j).toFixed(4)])));
+  save(csv(L), `${D.slug}_dotplot_${d.rc.name}.csv`);
+}
+
+// ---------- composition
+// rows left out of the shares, per row category; marker-less / unassigned calls are out by default (their share
+// depends on how well each sample fits the markers more than on biology)
+const ctOff = {};
+const offByDefault = s => /^(Other|unassigned|NA)$/.test(s) || /: (unassigned|Other)$/.test(s);
+function offSet(c) {
+  if (!ctOff[c.name]) ctOff[c.name] = new Set(c.levels.map((l, k) => offByDefault(l) ? k : -1).filter(k => k >= 0));
+  return ctOff[c.name];
+}
+function ctData() {
+  const rc = catBy[$("ctRows").value], cc = catBy[$("ctCols").value], nc = cc.levels.length, off = offSet(rc);
+  const t = new Float64Array(rc.levels.length * nc), ct = new Float64Array(nc), rt = new Float64Array(rc.levels.length);
+  for (let i = 0; i < N; i++) if (sel[i]) {
+    const r = rc.codes[i];
+    t[r * nc + cc.codes[i]]++; rt[r]++;
+    if (!off.has(r)) ct[cc.codes[i]]++;
+  }
+  const cols = [...Array(nc).keys()].filter(k => ct[k] > 0), rows = [...rc.levels.keys()].filter(r => rt[r] > 0);
+  return { rc, cc, nc, t, ct, rt, cols, rows, off };
+}
+function counts() {
+  const d = ctData(), { rc, cc, nc, t, ct, rt, cols, rows, off } = d, mode = $("ctPct").value;
+  const inRows = rows.filter(r => !off.has(r));
+  let b = "";
+  if (cols.length <= 40) {
+    b = `<div class="bars">` + cols.map(k => `<span>${esc(cc.levels[k])}</span><div class="bar">` +
+      inRows.map(r => { const v = t[r * nc + k] / ct[k]; return v > 0 ? `<span style="width:${(100 * v).toFixed(3)}%;background:${rc.col[r]}" title="${esc(rc.levels[r])}: ${t[r * nc + k]} (${(100 * v).toFixed(2)}%)"></span>` : ""; }).join("") +
+      `</div><span class="hint">${fmt(ct[k])}</span>`).join("") + `</div>`;
+  }
+  $("bars").innerHTML = b;
+  const tot = cols.reduce((a, k) => a + ct[k], 0);
+  let h = `<table class="ct"><tr><th class="l">${esc(rc.name)} \\ ${esc(cc.name)}</th>` + cols.map(k => `<th>${esc(cc.levels[k])}</th>`).join("") + `<th>total</th></tr>`;
+  rows.forEach(r => {
+    const out = off.has(r);
+    h += `<tr class="${out ? "off" : ""}"><td class="l rt" data-r="${r}" title="click: ${out ? "count this row in the shares" : "leave this row out of the shares"}"><span class="sw" style="display:inline-block;vertical-align:-1px;margin-right:6px;background:${rc.col[r]}"></span>${esc(rc.levels[r])}${out ? ' <span class="p">(not counted)</span>' : ""}</td>`;
+    cols.forEach(k => {
+      const v = t[r * nc + k], p = out ? NaN : mode === "row" ? v / rt[r] : v / ct[k];
+      const cell = mode === "n" || out ? fmt(v) : `${fmt(v)}<span class="p">${(100 * p).toFixed(2)}%</span>`;
+      h += `<td style="background:rgba(37,99,235,${(mode === "n" || out ? 0 : Math.min(0.45, p * 0.9)).toFixed(3)})">${cell}</td>`;
+    });
+    h += `<td>${fmt(rt[r])}${out ? "" : `<span class="p">${(100 * rt[r] / tot).toFixed(2)}%</span>`}</td></tr>`;
+  });
+  h += `<tr class="tot"><td class="l">total counted</td>` + cols.map(k => `<td>${fmt(ct[k])}</td>`).join("") + `<td>${fmt(tot)}</td></tr></table>`;
+  h += `<div class="hint" style="margin-top:6px">Click a row name to count it in the shares or leave it out; Other / unassigned rows are left out at first.</div>`;
+  $("ct").innerHTML = h;
+  $("ct").querySelectorAll(".rt").forEach(e => e.onclick = () => { const r = +e.dataset.r; off.has(r) ? off.delete(r) : off.add(r); saveCfg(); counts(); });
+  tests();
+}
+function ctCsv() {
+  const d = ctData(), L = [[d.rc.name + "\\" + d.cc.name, "counted", ...d.cols.flatMap(k => [d.cc.levels[k], d.cc.levels[k] + " share"]), "total"]];
+  d.rows.forEach(r => {
+    const out = d.off.has(r);
+    L.push([d.rc.levels[r], out ? "no" : "yes", ...d.cols.flatMap(k => [d.t[r * d.nc + k], out ? "" : (d.t[r * d.nc + k] / d.ct[k]).toFixed(6)]), d.rt[r]]);
+  });
+  L.push(["total counted", "", ...d.cols.flatMap(k => [d.ct[k], ""]), d.cols.reduce((a, k) => a + d.ct[k], 0)]);
+  save(csv(L), `${D.slug}_composition_${d.rc.name}_by_${d.cc.name}.csv`);
+}
+
+// ---------- composition test: beta-binomial, samples as replicates
+function lgamma(x) {
+  if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - lgamma(1 - x);
+  const g = 7, c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  x -= 1;
+  let a = c[0];
+  const t = x + g + 0.5;
+  for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+}
+const lbeta = (a, b) => lgamma(a) + lgamma(b) - lgamma(a + b);
+const sigm = x => 1 / (1 + Math.exp(-x));
+const logit = p => Math.log(p / (1 - p));
+function bbLL(k, n, mu, rho) {
+  const s = (1 - rho) / rho, a = mu * s, b = (1 - mu) * s;
+  return lbeta(k + a, n - k + b) - lbeta(a, b);
+}
+function nelder(f, x0, iters = 600) {
+  const d = x0.length;
+  let P = [x0.slice()];
+  for (let i = 0; i < d; i++) { const x = x0.slice(); x[i] += 0.5; P.push(x); }
+  let F = P.map(f);
+  for (let it = 0; it < iters; it++) {
+    const o = [...F.keys()].sort((a, b) => F[a] - F[b]);
+    P = o.map(i => P[i]); F = o.map(i => F[i]);
+    if (Math.abs(F[d] - F[0]) < 1e-10 * (1 + Math.abs(F[0]))) break;
+    const cen = Array(d).fill(0);
+    for (let i = 0; i < d; i++) for (let j = 0; j < d; j++) cen[j] += P[i][j] / d;
+    const at = t => cen.map((c, j) => c + t * (P[d][j] - c));
+    const xr = at(-1), fr = f(xr);
+    if (fr < F[0]) { const xe = at(-2), fe = f(xe); if (fe < fr) { P[d] = xe; F[d] = fe; } else { P[d] = xr; F[d] = fr; } }
+    else if (fr < F[d - 1]) { P[d] = xr; F[d] = fr; }
+    else {
+      const xc = at(fr < F[d] ? -0.5 : 0.5), fc = f(xc);
+      if (fc < Math.min(fr, F[d])) { P[d] = xc; F[d] = fc; }
+      else { for (let i = 1; i <= d; i++) { P[i] = P[i].map((v, j) => P[0][j] + 0.5 * (v - P[0][j])); F[i] = f(P[i]); } }
+    }
+  }
+  return { x: P[0], f: F[0] };
+}
+function bbFit(k, n, grp, G) {
+  const x0 = [];
+  for (let g = 0; g < G; g++) {
+    let a = 0.5, b = 1;
+    k.forEach((v, s) => { if (grp[s] === g) { a += v; b += n[s]; } });
+    x0.push(logit(a / b));
+  }
+  x0.push(-3);
+  const f = x => {
+    const rho = Math.min(0.999, Math.max(1e-7, sigm(Math.min(6, Math.max(-16, x[G])))));
+    let ll = 0;
+    for (let s = 0; s < k.length; s++) ll += bbLL(k[s], n[s], Math.min(1 - 1e-9, Math.max(1e-9, sigm(x[grp[s]]))), rho);
+    return -ll;
+  };
+  const r = nelder(f, x0);
+  return { ll: -r.f, mu: r.x.slice(0, G).map(sigm), rho: sigm(r.x[G]) };
+}
+function erfc(x) {
+  const t = 1 / (1 + 0.5 * Math.abs(x));
+  const y = t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+  return x >= 0 ? y : 2 - y;
+}
+const chi2sf = (x, df) => x <= 0 ? 1 : df === 1 ? erfc(Math.sqrt(x / 2)) : df === 2 ? Math.exp(-x / 2) : NaN;
+function bh(ps) {
+  const o = ps.map((p, i) => [p, i]).filter(x => !isNaN(x[0])).sort((a, b) => a[0] - b[0]), q = ps.map(() => NaN);
+  let m = 1;
+  for (let r = o.length - 1; r >= 0; r--) { m = Math.min(m, o[r][0] * o.length / (r + 1)); q[o[r][1]] = m; }
+  return q;
+}
+function testData() {
+  const gc = catBy[$("tsGroup").value], sc = catBy.sample, rc = catBy[$("ctRows").value];
+  if (!gc || !sc) return { msg: "Needs a sample and a group category." };
+  const off = offSet(rc), S = sc.levels.length, R = rc.levels.length;
+  const k = Array.from({ length: R }, () => new Float64Array(S)), n = new Float64Array(S), sg = new Int32Array(S).fill(-1);
+  for (let i = 0; i < N; i++) if (sel[i]) {
+    const s = sc.codes[i], r = rc.codes[i];
+    sg[s] = gc.codes[i];
+    if (off.has(r)) continue;
+    k[r][s]++; n[s]++;
+  }
+  const samples = [...Array(S).keys()].filter(s => n[s] > 0 && sg[s] >= 0);
+  const groups = [...new Set(samples.map(s => sg[s]))].sort((a, b) => a - b);
+  const reps = g => samples.filter(s => sg[s] === g).length;
+  if (groups.length < 2) return { msg: `Only one ${gc.name} among the selected cells.` };
+  const thin = groups.filter(g => reps(g) < 2);
+  if (thin.length) return { msg: `Not testable: ${thin.map(g => gc.levels[g] + " (" + reps(g) + " sample)").join(", ")} — every group needs at least 2 samples (the sample is the replicate, not the cell).` };
+  const ref = $("tsRef").value;
+  let comps;
+  if (ref === "") {
+    if (groups.length > 3) return { msg: `${groups.length} groups: choose a reference group; each other group is then compared with it.` };
+    comps = [];
+    if (groups.length === 3) comps.push({ name: "all 3 groups", gs: groups });
+    for (let a = 0; a < groups.length; a++) for (let b = a + 1; b < groups.length; b++) comps.push({ name: `${gc.levels[groups[b]]} v ${gc.levels[groups[a]]}`, gs: [groups[a], groups[b]] });
+  } else {
+    const r0 = +ref;
+    if (!groups.includes(r0)) return { msg: `Reference ${gc.levels[r0]} has no selected cells.` };
+    comps = groups.filter(g => g !== r0).map(g => ({ name: `${gc.levels[g]} v ${gc.levels[r0]}`, gs: [r0, g] }));
+  }
+  const rows = [...Array(R).keys()].filter(r => !off.has(r) && samples.some(s => k[r][s] > 0));
+  const res = comps.map(cp => {
+    const ss = samples.filter(s => cp.gs.includes(sg[s]));
+    const grp = ss.map(s => cp.gs.indexOf(sg[s]));
+    const out = rows.map(r => {
+      const kk = ss.map(s => k[r][s]), nn = ss.map(s => n[s]);
+      const f1 = bbFit(kk, nn, grp, cp.gs.length), f0 = bbFit(kk, nn, grp.map(() => 0), 1);
+      const lr = Math.max(0, 2 * (f1.ll - f0.ll));
+      const share = cp.gs.map((_, gi) => { const v = ss.map((s, j) => grp[j] === gi ? kk[j] / nn[j] : NaN).filter(x => !isNaN(x)); return v.reduce((a, b) => a + b, 0) / v.length; });
+      const lfc = cp.gs.length === 2 && Math.min(...share) > 0 ? Math.log2(f1.mu[1] / f1.mu[0]) : NaN;
+      return { r, share, lfc, p: chi2sf(lr, cp.gs.length - 1), rho: f1.rho };
+    });
+    const q = bh(out.map(o => o.p));
+    out.forEach((o, i) => o.q = q[i]);
+    return { cp, out };
+  });
+  return { gc, rc, res, samples, sg, groups };
+}
+function tests() {
+  const d = testData();
+  if (d.msg) { $("ts").innerHTML = `<div class="hint">${esc(d.msg)}</div>`; return; }
+  const fmtp = p => isNaN(p) ? "–" : p < 1e-4 ? p.toExponential(1) : p.toFixed(4);
+  let h = "";
+  d.res.forEach(({ cp, out }) => {
+    h += `<table class="ct" style="margin:6px 0 14px"><tr><th class="l">${esc(cp.name)}</th>` + cp.gs.map(g => `<th>${esc(d.gc.levels[g])} mean share</th>`).join("") +
+      (cp.gs.length === 2 ? "<th>log2 ratio</th>" : "") + `<th>p</th><th>q (BH)</th><th>rho</th></tr>`;
+    out.forEach(o => {
+      const strong = o.q < 0.05;
+      h += `<tr><td class="l"><span class="sw" style="display:inline-block;vertical-align:-1px;margin-right:6px;background:${d.rc.col[o.r]}"></span>${esc(d.rc.levels[o.r])}</td>` +
+        o.share.map(v => `<td>${(100 * v).toFixed(2)}%</td>`).join("") + (cp.gs.length === 2 ? `<td>${isFinite(o.lfc) ? o.lfc.toFixed(2) : "–"}</td>` : "") +
+        `<td>${fmtp(o.p)}</td><td style="${strong ? "font-weight:650;color:#b91c1c" : ""}">${fmtp(o.q)}</td><td>${o.rho.toFixed(3)}</td></tr>`;
+    });
+    h += "</table>";
+  });
+  const small = d.groups.some(g => d.samples.filter(s => d.sg[s] === g).length < 4);
+  h += `<div class="hint">Mean share: mean over the samples of the group. rho: overdispersion between samples (0 = binomial). ${small ? "With fewer than 4 samples in a group the likelihood-ratio p-values run small; read them as a guide." : ""}</div>`;
+  $("ts").innerHTML = h;
+}
+function refOpts() {
+  const s = $("tsRef"), gc = catBy[$("tsGroup").value];
+  s.innerHTML = "";
+  opt(s, "", gc && gc.levels.length <= 3 ? "(all pairs)" : "(choose)");
+  if (gc) gc.levels.forEach((l, k) => opt(s, k, l));
+}
+function testCsv() {
+  const d = testData();
+  if (d.msg) { alert(d.msg); return; }
+  const L = [["comparison", "row", "group", "mean_share", "log2_ratio", "p", "q", "rho"]];
+  d.res.forEach(({ cp, out }) => out.forEach(o => cp.gs.forEach((g, gi) => L.push([cp.name, d.rc.levels[o.r], d.gc.levels[g], o.share[gi], o.lfc, o.p, o.q, o.rho]))));
+  save(csv(L), `${D.slug}_composition_test.csv`);
+}
+
+// ---------- files
+function csv(rows) { return new Blob([rows.map(r => r.map(v => { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(",")).join("\n") + "\n"], { type: "text/csv" }); }
+function save(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " kB";
+function files() {
+  $("dataNote").textContent = provider.note;
+  const box = $("files");
+  const items = provider.tables.slice();
+  items.push({ name: `${D.slug}_selected_cells.csv`, desc: "Cells currently selected: id, every category, coordinates of every layout (built from the current selection).", size: null,
+    get: async () => {
+      const L = [["cell", ...cats.map(c => c.name), ...LAYOUTS.flatMap(l => [l.name + " 1", l.name + " 2"])]];
+      for (let i = 0; i < N; i++) if (sel[i]) L.push([IDS[i], ...cats.map(c => c.levels[c.codes[i]]), ...LAYOUTS.flatMap(l => [l.x[i], l.y[i]])]);
+      return csv(L);
+    } });
+  box.innerHTML = "";
+  items.forEach(it => {
+    const d = document.createElement("div");
+    d.className = "file";
+    d.innerHTML = `<div class="nm">${esc(it.name)}</div><div class="ds">${esc(it.desc || "")}</div><div class="rw"><button class="btn sm">⤓ Download</button><span class="sz">${it.size ? kb(it.size) : "current selection"}</span></div>`;
+    d.querySelector("button").onclick = async () => { try { save(await it.get(), it.name); } catch (e) { alert("Download failed: " + e); } };
+    box.appendChild(d);
+  });
+}
+
+// ---------- refresh
+async function refresh() {
+  selVersion++;
+  updateSel(); updateFilters();
+  layout();
+  await colourGeneReady();
+  draw(); counts(); qcCard(); saveCfg();
+  dotplot();
+}
+
+// ---------- folder: open, drop, remember (Chrome / Edge keep the folder handle)
+let folder = null; // { files: Map(path -> File), sets: [{label, base, file}] }
+async function openFiles(list) {
+  const files = new Map();
+  for (const f of list) {
+    const p = (f.webkitRelativePath || f.relPath || f.name).split("/");
+    files.set(p.slice(1).join("/") || f.name, f);
+  }
+  const sets = [];
+  for (const [p, f] of files) if (/\.view\.json(\.gz)?$/.test(p)) sets.push({ path: p, base: p.includes("/") ? p.slice(0, p.lastIndexOf("/") + 1) : "", file: f });
+  if (!sets.length) { alert("No *.view.json.gz in this folder (the viewer files of a clustering)."); return; }
+  sets.sort((a, b) => a.path.localeCompare(b.path));
+  folder = { files, sets };
+  const cf = files.get("view-config.json");
+  if (cf) { try { localStorage.setItem(CFG_KEY, await cf.text()); } catch (e) { /* ignore */ } }
+  const s = $("dsSel");
+  s.innerHTML = "";
+  sets.forEach((d, k) => opt(s, k, d.path.replace(/\.view\.json(\.gz)?$/, "")));
+  s.style.display = sets.length > 1 ? "" : "none";
+  await openSet(0);
+}
+async function openSet(k) {
+  const d = folder.sets[k];
+  busy(`opening ${d.path}…`);
+  const bytes = new Uint8Array(await d.file.arrayBuffer());
+  const text = new TextDecoder().decode(/\.gz$/.test(d.path) ? await gunzip(bytes) : bytes);
+  const meta = JSON.parse(text);
+  busy("");
+  $("dsSel").value = k;
+  useDataset(meta, folderProvider(meta, folder.files, d.base));
+  // set titles in the list once known
+  $("dsSel").options[k].textContent = meta.title || $("dsSel").options[k].textContent;
+}
+async function readHandle(dir, prefix, out) {
+  for await (const [name, h] of dir.entries()) {
+    if (h.kind === "file") { const f = await h.getFile(); f.relPath = prefix + name; out.push(f); }
+    else if (h.kind === "directory" && !name.startsWith(".")) await readHandle(h, prefix + name + "/", out);
+  }
+  return out;
+}
+function idb() {
+  return new Promise((res, rej) => { const r = indexedDB.open("mkview", 1); r.onupgradeneeded = () => r.result.createObjectStore("h"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function idbSet(k, v) { const db = await idb(); return new Promise(res => { const t = db.transaction("h", "readwrite"); t.objectStore("h").put(v, k); t.oncomplete = res; }); }
+async function idbGet(k) { const db = await idb(); return new Promise(res => { const r = db.transaction("h").objectStore("h").get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }); }
+async function openViaHandle(h) {
+  busy("reading folder…");
+  const list = await readHandle(h, h.name + "/", []);
+  busy("");
+  await openFiles(list);
+}
+async function chooseFolder() {
+  if (window.showDirectoryPicker) {
+    try {
+      const h = await window.showDirectoryPicker({ id: "mkview", mode: "read" });
+      idbSet("last", h).catch(() => { });
+      await openViaHandle(h);
+      return;
+    } catch (e) { if (e.name === "AbortError") return; }
+  }
+  $("dirInput").click();
+}
+$("dirInput").onchange = e => openFiles([...e.target.files]);
+async function readEntry(entry, prefix, out) {
+  if (entry.isFile) { const f = await new Promise((res, rej) => entry.file(res, rej)); f.relPath = prefix + entry.name; out.push(f); return; }
+  const rd = entry.createReader();
+  for (;;) {
+    const ents = await new Promise((res, rej) => rd.readEntries(res, rej));
+    if (!ents.length) break;
+    for (const en of ents) await readEntry(en, prefix + entry.name + "/", out);
+  }
+}
+function setupDrop(el) {
+  el.addEventListener("dragover", e => { e.preventDefault(); $("drop").classList.add("over"); });
+  el.addEventListener("dragleave", () => $("drop").classList.remove("over"));
+  el.addEventListener("drop", async e => {
+    e.preventDefault(); $("drop").classList.remove("over");
+    const items = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    if (!items.length) return;
+    busy("reading folder…");
+    const out = [];
+    for (const en of items) await readEntry(en, "", out);
+    busy("");
+    await openFiles(out);
+  });
+}
+
+// ---------- wiring
+$("layoutSel").onchange = () => setLayout(+$("layoutSel").value);
+$("colorBy").onchange = async () => { await colourGeneReady(); draw(); saveCfg(); };
+$("gene").oninput = async () => {
+  const v = $("gene").value.trim();
+  const name = provider && (provider.hasGene(v) ? v : provider.geneNames.find(g => g.toLowerCase() === v.toLowerCase()));
+  if (name) { curGene = name; $("colorBy").value = "#gene"; await colourGeneReady(); draw(); saveCfg(); }
+};
+$("dotAdd").onkeydown = e => {
+  if (e.key !== "Enter") return;
+  const v = $("dotAdd").value.trim();
+  const name = provider.hasGene(v) ? v : provider.geneNames.find(g => g.toLowerCase() === v.toLowerCase());
+  if (!name) { $("dotAdd").style.borderColor = "#dc2626"; return; }
+  $("dotAdd").style.borderColor = ""; $("dotAdd").value = "";
+  if (!dotNames().includes(name)) dotExtra.push(name);
+  saveCfg(); dotplot();
+};
+["psize", "alpha", "bg", "labels"].forEach(id => $(id).oninput = () => { draw(); saveCfg(); });
+$("split").onchange = () => { layout(); draw(); saveCfg(); };
+$("dotRows").onchange = () => { dotplot(); saveCfg(); };
+$("dotScale").onchange = () => { dotplot(); saveCfg(); };
+$("ctRows").onchange = () => { counts(); saveCfg(); };
+$("ctCols").onchange = () => { counts(); saveCfg(); };
+$("ctPct").onchange = () => { counts(); saveCfg(); };
+$("tsGroup").onchange = () => { refOpts(); tests(); saveCfg(); };
+$("tsRef").onchange = () => { tests(); saveCfg(); };
+$("tsCsv").onclick = testCsv;
+$("qcRows").onchange = () => { qcCard(); saveCfg(); };
+$("qcCols").onchange = () => { qcCard(); saveCfg(); };
+$("reset").onclick = () => { Object.assign(view, { cx: (bx0 + bx1) / 2, cy: (by0 + by1) / 2, zoom: 1 }); draw(); };
+$("hdReset").onclick = () => { cats.forEach(c => c.sel = c.sel.map(() => true)); lasso = null; refresh(); };
+$("lassoBtn").onclick = () => setLasso(!lassoMode);
+$("lassoClr").onclick = () => { lasso = null; refresh(); };
+$("png").onclick = () => {
+  const W = facets.reduce((a, f) => a + f.cv.width, 0) + (facets.length - 1) * 10 * dpr, H = Math.max(...facets.map(f => f.cv.height));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, W, H);
+  let o = 0;
+  x.font = `600 ${13 * dpr}px system-ui,sans-serif`; x.fillStyle = "#1c2230";
+  facets.forEach(f => { x.drawImage(f.cv, o, 0); if (f.k !== null) x.fillText(`${$("split").value}: ${catBy[$("split").value].levels[f.k]}`, o + 10 * dpr, 20 * dpr); o += f.cv.width + 10 * dpr; });
+  c.toBlob(b => save(b, `${D.slug}_${LAYOUTS[curLayout].name.replace(/[^\w-]+/g, "_")}.png`));
+};
+$("dotCsv").onclick = dotCsv;
+$("dotSvg").onclick = () => save(new Blob([$("dot").innerHTML], { type: "image/svg+xml" }), `${D.slug}_dotplot.svg`);
+$("ctCsv").onclick = ctCsv;
+$("dsSel").onchange = () => openSet(+$("dsSel").value);
+$("openBtn").onclick = chooseFolder;
+$("openBtn2").onclick = chooseFolder;
+$("cfgBtn").onclick = e => { e.stopPropagation(); $("cfgMenu").classList.toggle("open"); };
+document.addEventListener("click", e => { if (!$("cfgMenu").contains(e.target)) $("cfgMenu").classList.remove("open"); });
+$("cfgSave").onclick = () => save(new Blob([JSON.stringify(getCfg(), null, 1)], { type: "application/json" }), "view-config.json");
+$("cfgLoad").onclick = () => $("cfgInput").click();
+$("cfgInput").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const cfg = JSON.parse(await f.text()); localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); if (D) { cfgReady = false; applyCfg(cfg); cfgReady = true; buildFilters(); refresh(); } }
+  catch (err) { alert("Not a settings file: " + err); }
+};
+$("cfgReset").onclick = () => { localStorage.removeItem(CFG_KEY); if (D) { pendingCfg = {}; useDataset(D, provider); } };
+let rsz = null;
+new ResizeObserver(() => { if (!D) return; cancelAnimationFrame(rsz); rsz = requestAnimationFrame(() => { layout(); draw(); }); }).observe($("plots"));
+function watchDpr() {
+  const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  mq.addEventListener("change", () => { if (D) { layout(); draw(); } watchDpr(); }, { once: true });
+}
+watchDpr();
+if (EMBED) {
+  useDataset(EMBED, embeddedProvider(EMBED));
+} else {
+  // viewer: start page until a folder is opened
+  $("app").style.display = "none"; $("landing").style.display = "block"; $("openBtn").style.display = "";
+  document.querySelectorAll("#hdr .chip, #hdReset, #hdr a.btn").forEach(e => e.style.display = "none");
+  setupDrop(document.body);
+  if (window.showDirectoryPicker) idbGet("last").then(h => {
+    if (!h) return;
+    const b = $("reopenBtn");
+    b.style.display = ""; b.textContent = `↻ Reopen ${h.name}`;
+    b.onclick = async () => { if ((await h.requestPermission({ mode: "read" })) === "granted") await openViaHandle(h); };
+  }).catch(() => { });
+}
+</script>
+</body></html>

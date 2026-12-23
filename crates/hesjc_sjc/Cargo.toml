@@ -1,0 +1,18 @@
+[package]
+name = "hesjc_sjc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The .sjc / .ssjc read tables of hesjc: pattern keys, compact block tables, the file format, read policies, allele and link tables"
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_util = { workspace = true }
+he_yml = { workspace = true }
+anyhow = { workspace = true }
+he_par = { workspace = true }
+he_rec = { workspace = true }
+he_hash = { workspace = true }
+he_zip = { workspace = true }

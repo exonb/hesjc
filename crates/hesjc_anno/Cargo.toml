@@ -1,0 +1,18 @@
+[package]
+name = "hesjc_anno"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Labels of the annotation: the reading-frame / NMD consequence of every junction of the coding genes, and poison exons with their junction PSI"
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_core = { workspace = true }
+he_hash = { workspace = true }
+he_par = { workspace = true }
+he_csv = { workspace = true }
+he_rec = { workspace = true }
+he_zip = { workspace = true }
+anyhow = { workspace = true }

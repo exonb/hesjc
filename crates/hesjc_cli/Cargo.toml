@@ -1,0 +1,35 @@
+[package]
+name = "hesjc_cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "hesjc: BAM files -> .sjc read tables (many at once), their upgrades, metadata and imports; the .jcdb annotation index, and queries on both"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "hesjc"
+path = "src/main.rs"
+
+[dependencies]
+he_rec = { workspace = true }
+he_out = { workspace = true }
+he_deg = { workspace = true }
+he_decon = { workspace = true }
+hesjc_bam = { workspace = true }
+hesjc_core = { workspace = true }
+hesjc_r3 = { workspace = true }
+hesjc_lr = { workspace = true }
+hesjc_cells = { workspace = true }
+he_h5 = { workspace = true }
+he_template = { workspace = true }
+he_yml = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+he_par = { workspace = true }
+he_http = { workspace = true }
+hesjc_algo = { workspace = true }
+hesjc_anno = { workspace = true }
+he_hash = { workspace = true }
+mimalloc = "0.1"

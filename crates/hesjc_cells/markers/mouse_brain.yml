@@ -1,0 +1,18 @@
+# Mouse brain, broad types. Neuron subtypes (cortical layers, interneuron classes) belong in a second-level file.
+types:
+  "Excitatory neuron": ["Snap25", "Slc17a7", "Slc17a6", "Neurod6", "Satb2"]
+  "Inhibitory neuron": ["Snap25", "Gad1", "Gad2", "Slc32a1", "Dlx6os1"]
+  Neuroblast: ["Dcx", "Sox11", "Igfbpl1", "Calb2"]
+  Astrocyte: ["Aqp4", "Gja1", "Slc1a3", "Aldh1l1", "Gfap"]
+  Oligodendrocyte: ["Mog", "Mbp", "Plp1", "Mobp", "Cldn11"]
+  OPC: ["Pdgfra", "Cspg4", "Olig1", "Olig2", "Vcan"]
+  Microglia: ["P2ry12", "Tmem119", "Cx3cr1", "Hexb", "Csf1r"]
+  "Border macrophage": ["Mrc1", "Lyve1", "Pf4", "Cd163", "F13a1", "Csf1r"]
+  Endothelial: ["Cldn5", "Flt1", "Pecam1", "Slco1a4", "Ly6c1"]
+  Pericyte: ["Rgs5", "Kcnj8", "Abcc9", "Vtn", "Higd1b"]
+  "Smooth muscle": ["Acta2", "Myh11", "Tagln", "Cnn1"]
+  "Fibroblast (VLMC)": ["Dcn", "Col1a2", "Slc6a13", "Lum", "Igf2"]
+  Ependymal: ["Foxj1", "Ccdc153", "Tmem212", "Rarres2"]
+  "Choroid plexus": ["Ttr", "Kl", "Folr1", "Clic6"]
+  Lymphocyte: ["Ptprc", "Cd3e", "Cd79a", "Nkg7", "Ms4a4b"]
+  "Monocyte/neutrophil": ["Ptprc", "Ly6c2", "S100a8", "S100a9", "Ccr2"]

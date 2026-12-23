@@ -1,0 +1,15 @@
+[package]
+name = "hesjc_upgrade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The .sjc formats before the current one (v4 - v7) and their conversion into it"
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_sjc = { workspace = true }
+hesjc_util = { workspace = true }
+anyhow = { workspace = true }
+he_par = { workspace = true }

@@ -1,0 +1,15 @@
+# Human brain (mostly nuclei data), broad types.
+types:
+  "Excitatory neuron": ["SNAP25", "SLC17A7", "SATB2", "RBFOX3", "CAMK2A"]
+  "Inhibitory neuron": ["SNAP25", "GAD1", "GAD2", "SLC32A1", "DLX6-AS1"]
+  Astrocyte: ["AQP4", "GFAP", "SLC1A2", "GJA1", "ALDH1L1"]
+  Oligodendrocyte: ["MOG", "MBP", "PLP1", "MOBP", "ST18"]
+  OPC: ["PDGFRA", "VCAN", "OLIG1", "PTPRZ1", "CSPG4"]
+  Microglia: ["P2RY12", "CX3CR1", "CSF1R", "C3", "DOCK8"]
+  "Border macrophage": ["MRC1", "LYVE1", "F13A1", "CD163"]
+  Endothelial: ["CLDN5", "FLT1", "VWF", "ABCB1"]
+  Pericyte: ["PDGFRB", "RGS5", "KCNJ8", "ABCC9"]
+  "Smooth muscle": ["ACTA2", "MYH11", "TAGLN"]
+  "Fibroblast (VLMC)": ["DCN", "COL1A2", "LUM", "SLC6A13"]
+  Ependymal: ["FOXJ1", "CFAP43", "DNAH11", "RARRES2"]
+  "T cell": ["PTPRC", "CD3E", "IL7R", "CD2"]

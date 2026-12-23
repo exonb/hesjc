@@ -1,0 +1,41 @@
+# Marker matrix for mouse heart (types -> marker genes). A gene may mark several types (Lyve1: LEC and macrophage;
+# the shared endothelial markers: blood EC, endocardium, LEC). Genes missing from a matrix are dropped with a note.
+types:
+  Cardiomyocyte: ["Tnnt2", "Myh6", "Actc1", "Ryr2", "Myl2", "Tnni3"]
+  Endothelial: ["Cdh5", "Pecam1", "Kdr", "Emcn", "Egfl7", "Flt1"]
+  Endocardial: ["Cdh5", "Pecam1", "Kdr", "Npr3", "Smoc1", "Tmem108"]
+  LEC: ["Cdh5", "Pecam1", "Kdr", "Prox1", "Ccl21a", "Mmrn1", "Reln", "Flt4", "Lyve1", "Tbx1"]
+  Fibroblast: ["Pdgfra", "Tcf21", "Dcn", "Col1a1", "Col3a1", "Gsn"]
+  Pericyte: ["Rgs5", "Kcnj8", "Abcc9", "Higd1b", "Pdgfrb", "Notch3"]
+  "Smooth muscle": ["Myh11", "Cnn1", "Acta2", "Tagln", "Notch3"]
+  Macrophage: ["Ptprc", "C1qa", "C1qb", "C1qc", "Adgre1", "Mrc1", "Lyve1"]
+  Monocyte: ["Ptprc", "Ly6c2", "Ccr2", "Plac8"]
+  Neutrophil: ["Ptprc", "S100a8", "S100a9", "Retnlg"]
+  "T/NK cell": ["Ptprc", "Cd3e", "Cd3g", "Trbc2", "Nkg7", "Klrb1c"]
+  "B cell": ["Ptprc", "Cd79a", "Cd79b", "Ms4a1", "Cd19"]
+  Mesothelial: ["Msln", "Upk3b", "Krt19", "Lrrn4"]
+  "Schwann/glia": ["Plp1", "Kcna1", "Cdh19", "Gfra3", "Scn7a"]
+  Erythroid: ["Hba-a1", "Hbb-bs", "Alas2"]
+  Adipocyte: ["Adipoq", "Plin1", "Cidec"]
+
+subtypes:
+# Second level: fitted only on the cells assigned to the type. Macrophage subsets follow the cardiac fate-mapping work
+# (Bajpai 2018 / 2019, Dick 2019): TLF+ (Timd4 / Lyve1 / Folr2) = embryonic-derived, self-maintaining resident;
+# CCR2+ = monocyte-derived, replenished; MHC-II-high CCR2- = mixed origin. Marker states, not a lineage trace.
+  Macrophage:
+    "TLF+ resident": ["Timd4", "Lyve1", "Folr2", "Cd163", "Igf1"]
+    "MHC-II-high resident": ["H2-Aa", "H2-Ab1", "H2-Eb1", "Cd74", "Ciita"]
+    "CCR2+ monocyte-derived": ["Ccr2", "H2-Aa", "H2-Ab1", "Il1b", "Plac8", "Ly6c2"]
+    "IFN-responsive": ["Isg15", "Ifit3", "Ifit1", "Irf7", "Rsad2"]
+    "Trem2+ / Spp1+ (injury)": ["Trem2", "Spp1", "Gpnmb", "Cd9", "Lgals3"]
+
+  Monocyte:
+    "Ly6C-high (classical)": ["Ly6c2", "Ccr2", "Plac8", "Chil3", "Sell"]
+    "Ly6C-low (patrolling)": ["Nr4a1", "Ace", "Treml4", "Cx3cr1", "Itgal"]
+
+# Capillary EC is the majority and its markers (Rgcc, Cd300lg, Gpihbp1, Car4) are high in nearly every EC, so it is the
+# baseline subtype (empty list: over-expresses neither the arterial nor the venous genes).
+  Endothelial:
+    Capillary: []
+    Arterial: ["Gja5", "Sema3g", "Fbln5", "Hey1"]
+    Venous: ["Nr2f2", "Vwf", "Selp", "Vcam1", "Ackr1"]

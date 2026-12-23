@@ -1,0 +1,16 @@
+[package]
+name = "hesjc_jcdb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The .jcdb annotation index of hesjc (GTF gene models, merged annotations) and the reference fasta reader"
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_util = { workspace = true }
+he_hash = { workspace = true }
+anyhow = { workspace = true }
+he_par = { workspace = true }
+he_zip = { workspace = true }

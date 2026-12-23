@@ -1,0 +1,42 @@
+# Human heart, broad types (nuclei data keep cardiomyocytes and adipocytes; cell suspensions mostly lose them).
+# Checked on the Heart Cell Atlas v2 (Litvinukova 2020, Kanemaru 2023; 704k cells and nuclei, 8 regions): markers chosen
+# from pseudobulk CPM per author class, so that each list is high in its type and low in the others. The two
+# cardiomyocyte types share only TNNT2 and RYR2 and are told apart by the chamber genes (atrial MYH6 MYL7 MYL4 NPPA KCNJ3,
+# ventricular MYH7 MYL2 MYL3 FHL2); SLN, TTN and ACTC1 were dropped (weak in nuclei or shared). Result there: 98.7 % of the
+# authors' atrial cardiomyocytes called atrial (80 % with the first list). A pacemaker / conduction type (CACNA1D HCN4
+# SHOX2 TBX3 HCN1) was tried and left out: it took 770 cells that were not nodal and none of the SAN / AVN cells, which
+# stay with the atrial cardiomyocytes.
+types:
+  "Ventricular cardiomyocyte": ["TNNT2", "RYR2", "MYH7", "MYL2", "MYL3", "FHL2"]
+  "Atrial cardiomyocyte": ["TNNT2", "RYR2", "MYH6", "MYL7", "MYL4", "NPPA", "KCNJ3"]
+  Endothelial: ["PECAM1", "VWF", "CDH5", "EGFL7", "FLT1"]
+  Endocardial: ["PECAM1", "CDH5", "NPR3", "SMOC1", "CDH11", "LEPR"]
+  LEC: ["PROX1", "CCL21", "MMRN1", "TFF3", "RELN"]
+  Fibroblast: ["DCN", "GSN", "PDGFRA", "COL1A1", "LUM"]
+  Pericyte: ["RGS5", "KCNJ8", "ABCC9", "PDGFRB", "NOTCH3"]
+  "Smooth muscle": ["MYH11", "ACTA2", "CNN1", "TAGLN", "NOTCH3"]
+  Macrophage: ["PTPRC", "CD163", "C1QA", "F13A1", "MRC1", "LYVE1"]
+  Monocyte: ["PTPRC", "CD14", "FCN1", "VCAN", "S100A8"]
+  Neutrophil: ["PTPRC", "FCGR3B", "CSF3R", "S100A8", "CXCR2"]
+  "T cell": ["PTPRC", "CD3E", "CD2", "IL7R", "TRAC"]
+  "NK cell": ["PTPRC", "NKG7", "GNLY", "KLRD1", "PRF1"]
+  "B cell": ["PTPRC", "MS4A1", "CD79A", "CD19"]
+  "Mast cell": ["CPA3", "TPSAB1", "KIT", "MS4A2"]
+  Adipocyte: ["ADIPOQ", "PLIN1", "GPAM", "LEP"]
+  "Neuronal/Schwann": ["NRXN1", "XKR4", "PLP1", "SOX10", "S100B"]
+  Mesothelial: ["ITLN1", "MSLN", "UPK3B", "KRT19"]
+  Erythroid: ["HBA1", "HBA2", "HBB"]
+
+subtypes:
+# Second level (see mouse_heart.yml): human cardiac macrophage subsets (Bajpai 2018, Litviňuková 2020).
+  Macrophage:
+    "TLF+ resident": ["LYVE1", "FOLR2", "TIMD4", "CD163", "F13A1"]
+    "MHC-II-high resident": ["HLA-DRA", "HLA-DQA1", "HLA-DPB1", "CD74"]
+    "CCR2+ monocyte-derived": ["CCR2", "HLA-DRA", "IL1B", "S100A8", "FCN1"]
+    "IFN-responsive": ["ISG15", "IFIT3", "IFI6", "MX1"]
+    "TREM2+ / SPP1+ (injury)": ["TREM2", "SPP1", "GPNMB", "CD9", "LGALS3"]
+
+  Endothelial:
+    Capillary: []
+    Arterial: ["GJA5", "SEMA3G", "FBLN5", "HEY1"]
+    Venous: ["NR2F2", "ACKR1", "SELP", "VCAM1"]

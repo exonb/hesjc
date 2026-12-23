@@ -1,0 +1,21 @@
+[package]
+name = "hesjc_scan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "BAM -> .sjc: the one-pass scan of the read tables, allele counts and links, imports, and the loading of stored files"
+
+[lints]
+workspace = true
+
+[dependencies]
+hesjc_bam = { workspace = true }
+hesjc_util = { workspace = true }
+hesjc_jcdb = { workspace = true }
+hesjc_sjc = { workspace = true }
+hesjc_upgrade = { workspace = true }
+he_hash = { workspace = true }
+he_yml = { workspace = true }
+he_zip = { workspace = true }
+anyhow = { workspace = true }
+he_par = { workspace = true }

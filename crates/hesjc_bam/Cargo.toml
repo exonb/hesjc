@@ -1,0 +1,13 @@
+[package]
+name = "hesjc_bam"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+he_par = { workspace = true }
+he_zip = { workspace = true }
+
+[lints]
+workspace = true

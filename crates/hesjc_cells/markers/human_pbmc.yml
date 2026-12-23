@@ -1,0 +1,18 @@
+# Human blood (PBMC), broad types.
+types:
+  "CD14 monocyte": ["CD14", "LYZ", "S100A8", "FCN1", "VCAN"]
+  "CD16 monocyte": ["FCGR3A", "MS4A7", "LST1", "CDKN1C"]
+  "CD4 T cell": ["CD3E", "IL7R", "CD4", "CCR7", "LEF1"]
+  "CD8 T cell": ["CD3E", "CD8A", "CD8B"]
+  Treg: ["CD3E", "FOXP3", "IL2RA", "CTLA4"]
+  "MAIT cell": ["CD3E", "SLC4A10", "KLRB1", "TRAV1-2"]
+  "gd T cell": ["CD3E", "TRDC", "TRGC1"]
+  "NK cell": ["NKG7", "GNLY", "KLRD1", "NCAM1", "PRF1"]
+  "B cell": ["MS4A1", "CD79A", "CD19", "BANK1"]
+  "Plasma cell": ["JCHAIN", "MZB1", "XBP1", "IGHG1"]
+  cDC: ["FCER1A", "CD1C", "CLEC10A", "CLEC9A"]
+  pDC: ["LILRA4", "IL3RA", "CLEC4C", "TCF4"]
+  Platelet: ["PPBP", "PF4", "GP9", "ITGA2B"]
+  Erythroid: ["HBB", "HBA1", "HBA2"]
+  HSPC: ["CD34", "SPINK2", "PRSS57", "KIT"]
+  Neutrophil: ["FCGR3B", "CSF3R", "CXCR2", "S100A8"]

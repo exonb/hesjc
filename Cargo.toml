@@ -1,0 +1,65 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2021"
+license = "AGPL-3.0-or-later"
+version = "0.1.0"
+
+# zig's linker (cargo zigbuild) ignores rustc's `-Wl,-O1` and says so on every build; nothing to act on.
+[workspace.lints.rust]
+linker_messages = "allow"
+
+[workspace.dependencies]
+anyhow = "1"
+# no colour and no "did you mean" suggestions: their terminal crates are not built
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+hesjc_bam = { path = "crates/hesjc_bam" }
+# the base libraries of the family (hetools); one place to switch to git / crates.io
+he_hash = { path = "../hetools/crates/he_hash" }
+he_flow = { path = "../hetools/crates/he_flow" }
+he_par = { path = "../hetools/crates/he_par" }
+he_zip = { path = "../hetools/crates/he_zip" }
+he_h5 = { path = "../hetools/crates/he_h5" }
+he_nbglm = { path = "../hetools/crates/he_nbglm" }
+he_http = { path = "../hetools/crates/he_http" }
+he_csv = { path = "../hetools/crates/he_csv" }
+he_yml = { path = "../hetools/crates/he_yml" }
+he_template = { path = "../hetools/crates/he_template" }
+he_stats = { path = "../hetools/crates/he_stats" }
+he_math = { path = "../hetools/crates/he_math" }
+he_deg = { path = "../hetools/crates/he_deg" }
+he_decon = { path = "../hetools/crates/he_decon" }
+he_out = { path = "../hetools/crates/he_out" }
+he_geom = { path = "../hetools/crates/he_geom" }
+he_bin = { path = "../hetools/crates/he_bin" }
+he_rec = { path = "../hetools/crates/he_rec" }
+he_hvb = { path = "../hetools/crates/he_hvb" }
+hesjc_util = { path = "crates/hesjc_util" }
+hesjc_jcdb = { path = "crates/hesjc_jcdb" }
+hesjc_sjc = { path = "crates/hesjc_sjc" }
+hesjc_upgrade = { path = "crates/hesjc_upgrade" }
+hesjc_scan = { path = "crates/hesjc_scan" }
+hesjc_core = { path = "crates/hesjc_core" }
+hesjc_r3 = { path = "crates/hesjc_r3" }
+hesjc_cells = { path = "crates/hesjc_cells" }
+hesjc_lr = { path = "crates/hesjc_lr" }
+hesjc_algo = { path = "crates/hesjc_algo" }
+hesjc_anno = { path = "crates/hesjc_anno" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = 1
+# a pipeline never recovers from a panic: abort after the message instead of unwinding
+panic = "abort"
+
+# Quick iteration builds (`--profile quick`): same optimisation level, parallel codegen, no LTO, no debug info.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+debug = 0
+incremental = true

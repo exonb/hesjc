@@ -1,0 +1,33 @@
+[package]
+name = "hesjc_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads and annotation: the .sjc / .ssjc read tables of BAM files, the .jcdb annotation index, junction matrices, read features and the novel-junction evidence store (.nsjc)"
+
+[lints]
+workspace = true
+
+[dependencies]
+he_rec = { workspace = true }
+hesjc_bam = { workspace = true }
+hesjc_util = { workspace = true }
+hesjc_jcdb = { workspace = true }
+hesjc_sjc = { workspace = true }
+hesjc_upgrade = { workspace = true }
+hesjc_scan = { workspace = true }
+he_hash = { workspace = true }
+he_csv = { workspace = true }
+he_yml = { workspace = true }
+he_template = { workspace = true }
+he_stats = { workspace = true }
+he_math = { workspace = true }
+he_deg = { workspace = true }
+he_out = { workspace = true }
+he_geom = { workspace = true }
+he_bin = { workspace = true }
+anyhow = { workspace = true }
+he_flow = { workspace = true }
+he_par = { workspace = true }
+he_zip = { workspace = true }
+he_h5 = { workspace = true }
