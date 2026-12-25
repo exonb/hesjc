@@ -210,7 +210,7 @@ fn alleles_and_links_round_trip() {
     let mut links: Vec<(Link, u32)> = Vec::new();
     for (i, (st, _)) in sites.iter().enumerate().step_by(7000) {
         for k in 0..3u32 {
-            let key = LKey { ori: 1, xs: (k % 2) as u8, flags: 0, pair: 0, qual: 0, clip: 0, blocks: vec![(st.pos.saturating_sub(50) + k, st.pos + 20), (st.pos + 900, st.pos + 950)] };
+            let key = LKey { ori: 1, xs: (k % 2) as u8, flags: 0, pair: 0, qual: 0, clip: 0, blocks: vec![(st.pos.saturating_sub(50) + k, st.pos + 20), (st.pos + 900, st.pos + 950)], bc: 0 };
             links.push((Link { ref_id: st.ref_id, pos: st.pos, base: k as u8 + 1, key }, i as u32 + k + 1));
         }
     }

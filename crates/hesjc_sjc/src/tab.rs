@@ -6,7 +6,7 @@
 //!
 //! File mode (`Sjc::open`: a pass over one sample at a time, and the low-memory tier): the table stays in its `.sjc` file and only
 //! the block index is resident; a block is read (a run of up to `READ_AHEAD` bytes at a time) and decoded when it is iterated.
-use crate::types::{Blk, Bytes, Owner, Rec, Tab, TabBuilder};
+use crate::types::{Blk, Bytes, Canon, Owner, Rec, Tab, TabBuilder};
 use anyhow::{bail, Result};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -353,6 +353,60 @@ impl<K: Rec> Tab<K> {
     }
 }
 
+impl<K: Rec + Canon> Tab<K> {
+    /// The table with other barcode ids: `rm[id]` for `id`, each new id once. No two patterns become one and only those that differ in
+    /// nothing before the barcode change places, so every block keeps its number of records: runs of blocks are renumbered apart,
+    /// in parallel, each looking into its neighbours for the rest of the patterns at its ends.
+    pub fn renumbered(self, rm: &[u32]) -> Tab<K> {
+        const RUN: usize = 16;
+        let nb = self.nblocks();
+        let parts = he_par::map_range(nb.div_ceil(RUN), |i| {
+            let (a, z) = (i * RUN, ((i + 1) * RUN).min(nb));
+            let (mut v, mut buf) = (Vec::new(), Vec::new());
+            // the patterns before block a that go on in it, nearest block first
+            let mut before: Vec<Vec<(K, u32)>> = Vec::new();
+            self.decode_block(a, &mut v);
+            for b in (0..a).rev() {
+                self.decode_block(b, &mut buf);
+                let from = buf.iter().rposition(|x| !x.0.same_pattern(&v[0].0)).map_or(0, |p| p + 1);
+                let whole = from == 0;
+                before.push(buf.split_off(from));
+                if !whole {
+                    break;
+                }
+            }
+            let own = before.iter().map(Vec::len).sum::<usize>();
+            let mut v: Vec<(K, u32)> = before.into_iter().rev().flatten().chain(v).collect();
+            for b in a + 1..z {
+                self.decode_block(b, &mut buf);
+                v.append(&mut buf);
+            }
+            let end = v.len();
+            for b in z..nb {
+                self.decode_block(b, &mut buf);
+                let n = buf.iter().position(|x| !x.0.same_pattern(&v[end - 1].0)).unwrap_or(buf.len());
+                let whole = n == buf.len();
+                v.extend(buf.drain(..n));
+                if !whole {
+                    break;
+                }
+            }
+            v.iter_mut().for_each(|x| *x.0.bc_mut() = rm[*x.0.bc_mut() as usize]);
+            v.chunk_by_mut(|x, y| x.0.same_pattern(&y.0)).filter(|g| g.len() > 1).for_each(|g| g.sort_unstable_by(|x, y| x.0.canon(&y.0)));
+            put_blocks(&v[own..end], true)
+        });
+        let n = self.n;
+        drop(self);
+        let mut data = Vec::with_capacity(parts.iter().map(|p| p.0.len()).sum());
+        let mut blocks = Vec::with_capacity(nb);
+        for (d, b, _) in parts {
+            blocks.extend(b.into_iter().map(|b| Blk { off: b.off + data.len() as u64, ..b }));
+            data.extend_from_slice(&d);
+        }
+        Tab { n, data: Bytes::Mem(Arc::new(data)), blocks, _k: PhantomData }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,5 +444,22 @@ mod tests {
         }
         assert_eq!(n, v.len());
         assert!(Tab::<SpKey>::default().iter().next().is_none());
+    }
+
+    /// Renumbered in blocks = renumbered as a whole and sorted; patterns with more cells than several runs of blocks hold, too.
+    #[test]
+    fn renumbered_is_sorted_anew() {
+        let cells = 40 * ExKey::BLOCK as u32;
+        let rm: Vec<u32> = (0..=cells).map(|i| if i == 0 { 0 } else { ((i - 1) as u64 * 7919 % cells as u64) as u32 + 1 }).collect();
+        let mut v: Vec<(ExKey, u32)> = Vec::new();
+        for (s, n) in [(1, 5), (2, cells), (3, 9000), (7, 1), (8, 20_000)] {
+            v.extend((0..n).map(|c| { let (mut k, _) = ex(s / 5, s * 6, 1); k.bc = c + 1; (k, 1 + c % 3) }));
+        }
+        let mut want = v.clone();
+        want.iter_mut().for_each(|x| x.0.bc = rm[x.0.bc as usize]);
+        want.sort_by(|a, b| a.0.canon(&b.0));
+        let (got, want) = (Tab::from_slice(&v).renumbered(&rm), Tab::from_slice(&want));
+        assert_eq!(got.iter().collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
+        assert!((0..want.nblocks()).all(|b| got.block_bytes(b) == want.block_bytes(b)) && got.nblocks() == want.nblocks());
     }
 }

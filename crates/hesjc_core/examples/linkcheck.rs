@@ -33,13 +33,13 @@ fn main() -> anyhow::Result<()> {
             s = j.1;
         }
         b.push((s, s + k.r));
-        let lk = LKey { ori: k.ori, xs: k.xs, flags: k.flags & strip, pair: k.pair, qual: k.qual, clip: k.clip, blocks: b };
+        let lk = LKey { ori: k.ori, xs: k.xs, flags: k.flags & strip, pair: k.pair, qual: k.qual, clip: k.clip, blocks: b, bc: k.bc };
         if let Some(v) = want.get_mut(&(k.ref_id, lk)) {
             *v += c as u64;
         }
     }
     for (k, c) in on.exon.iter() {
-        let lk = LKey { ori: k.ori, xs: 0, flags: k.flags & strip, pair: k.pair, qual: k.qual, clip: k.clip, blocks: vec![(k.start0, k.start0 + k.alen)] };
+        let lk = LKey { ori: k.ori, xs: 0, flags: k.flags & strip, pair: k.pair, qual: k.qual, clip: k.clip, blocks: vec![(k.start0, k.start0 + k.alen)], bc: k.bc };
         if let Some(v) = want.get_mut(&(k.ref_id, lk)) {
             *v += c as u64;
         }

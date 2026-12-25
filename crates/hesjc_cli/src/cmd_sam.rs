@@ -1,5 +1,5 @@
 //! The everyday questions of samtools, answered from `.sjc` files (`hesjc_core::samlike`): flagstat, idxstats, coverage, depth, view,
-//! quickcheck, merge.
+//! quickcheck, merge; and of BAM files: sort, index.
 use crate::cmd_quant::read_bed;
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
@@ -36,6 +36,10 @@ pub(crate) enum SamCmd {
     /// says, the numbers of primary alignments and merged pairs as in the header. Prints a line `file: reason` for each bad file and then exits with 1;
     /// silent when all are good. The format has no checksums: a damaged value that breaks none of this is not noticed
     Quickcheck(Files),
+    /// a BAM file sorted by coordinate, with its index (.bai), as `samtools sort --write-index` does: by reference, start and strand,
+    /// equal records in the order of the input, unplaced ones last. In memory when it fits; else the sorted parts go through one
+    /// temporary file, about as large as the input. The order does not depend on the memory or the number of threads
+    Sort(SortArgs),
     /// the index (.bai) of coordinate-sorted BAM files, written beside each, as `samtools index` does
     Index(IndexArgs),
     /// the files of ONE sample (lanes, runs) as one: counts of equal patterns and the header's statistics add up, as if the BAM files had
@@ -133,6 +137,31 @@ pub(crate) struct IndexArgs {
 }
 
 #[derive(Args)]
+pub(crate) struct SortArgs {
+    /// .bam file, in any order
+    file: PathBuf,
+    /// the sorted .bam file; its index is written beside it
+    #[arg(short = 'o', long = "out")]
+    out: PathBuf,
+    /// memory to stay within (about), of the whole program and not per thread: 32G, 800M; `none`: no limit, never a temporary
+    /// file. Default: 80 % of the memory free now
+    #[arg(short = 'm', long)]
+    mem: Option<String>,
+    /// folder of the temporary file (default: that of the output)
+    #[arg(long)]
+    tmp: Option<PathBuf>,
+    /// compression of the output: fast (a tenth larger, a third less time), default or best
+    #[arg(long, default_value = "default", value_parser = ["fast", "default", "best"])]
+    level: String,
+    /// threads (default: all)
+    #[arg(long)]
+    threads: Option<usize>,
+    /// replace an existing output
+    #[arg(short = 'f', long)]
+    force: bool,
+}
+
+#[derive(Args)]
 pub(crate) struct MergeArgs {
     #[command(flatten)]
     of: Files,
@@ -158,6 +187,7 @@ pub(crate) fn run(cmd: SamCmd) -> Result<()> {
         SamCmd::View(a) => view(&a),
         SamCmd::Quickcheck(a) => quickcheck(&a),
         SamCmd::Merge(a) => merge(&a),
+        SamCmd::Sort(a) => sort(&a),
         SamCmd::Index(a) => index(&a),
     };
     // `| head` has read enough
@@ -195,6 +225,54 @@ fn out() -> BufWriter<std::io::Stdout> {
 
 fn share(a: u64, of: u64) -> String {
     if of == 0 { String::new() } else { format!("{:.6}", a as f64 / of as f64) }
+}
+
+/// 32G, 1.5G, 800M, 64K or bytes; `none`: None
+fn memory(s: &str) -> Result<Option<u64>> {
+    if s == "none" {
+        return Ok(None);
+    }
+    let t = s.trim_end_matches(['B', 'b', 'i']);
+    let (n, unit) = match t.char_indices().last() {
+        Some((i, c)) if c.is_ascii_alphabetic() => (&t[..i], c.to_ascii_uppercase()),
+        _ => (t, ' '),
+    };
+    let shift = match unit {
+        ' ' => 0,
+        'K' => 10,
+        'M' => 20,
+        'G' => 30,
+        'T' => 40,
+        _ => bail!("--mem {s}: give a size as 32G or 800M, or none"),
+    };
+    let n: f64 = n.parse().ok().filter(|n| *n > 0.0).with_context(|| format!("--mem {s}: give a size as 32G or 800M, or none"))?;
+    let b = (n * (1u64 << shift) as f64) as u64;
+    ensure!(b >= 256 << 20, "--mem {s}: at least 256M");
+    Ok(Some(b))
+}
+
+fn sort(a: &SortArgs) -> Result<()> {
+    he_par::init(a.threads, None);
+    if a.out.exists() {
+        ensure!(a.force, "sort: {} exists (-f to replace it)", a.out.display());
+        ensure!(a.out.canonicalize()? != a.file.canonicalize()?, "sort: the output is the input");
+    }
+    let mem = match &a.mem {
+        Some(s) => memory(s)?,
+        None => he_par::available_mem().map(|m| m / 5 * 4),
+    };
+    let level = match a.level.as_str() {
+        "best" => he_zip::Level::Best,
+        "fast" => he_zip::Level::Fast,
+        _ => he_zip::Level::Default,
+    };
+    let d = hesjc_bam::sort::sort(&a.file, &a.out, &hesjc_bam::sort::SortOpts { mem, tmp: a.tmp.clone(), level })?;
+    let how = if d.spills == 0 { "in memory".to_string() } else { format!("{} parts through {:.1} GB of temporary file", d.spills, d.spilled as f64 / 1e9) };
+    eprintln!("{} records, {how} -> {}", d.records, a.out.display());
+    if !d.indexed {
+        eprintln!("note: no index: a reference is longer than a .bai can hold (512 Mb)");
+    }
+    Ok(())
 }
 
 fn index(a: &IndexArgs) -> Result<()> {

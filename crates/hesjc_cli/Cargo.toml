@@ -28,6 +28,7 @@ he_yml = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 he_par = { workspace = true }
+he_zip = { workspace = true }
 he_http = { workspace = true }
 hesjc_algo = { workspace = true }
 hesjc_anno = { workspace = true }

@@ -8,10 +8,10 @@
 //! (their mates flagged MERGED). With `ScanOpts::pairs`, the other clean pairs on one reference go once into the pair section
 //! (`fpair` / `fpair_ex`, the union of both mates' blocks); the other tables stay as without it.
 //! `bam__pairs` makes the pair section alone (`Sjc::append_pairs` adds it to a stored file).
-use crate::types::{AlLocal, AlMerge, AlStage, AlleleOut, AsmStage, Assembler, BatchOut, BcOpts, Genome, Local, Loose, Merger, Mode, PairStage, Pairer, Part, ScanCtx, ScanOpts};
+use crate::types::{AlLocal, AlStage, AsmStage, Assembler, BatchOut, BcOpts, Genome, Local, Loose, Merger, Mode, PairStage, Pairer, Part, ScanCtx, ScanOpts};
 use anyhow::Result;
 use he_par::{Ordered, ORDER};
-use hesjc_bam::{Record, StreamOpts, Work};
+use hesjc_bam::{order, Record, StreamOpts, Work};
 use hesjc_sjc::{BcIds, BcMeta, Sjc};
 use hesjc_util::util::cache::Fp;
 use std::path::Path;
@@ -106,26 +106,16 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
     let refs: Vec<(String, u32)> = header.refs.clone();
     let meta = bam_meta(path, &header.text);
     let ids: Option<Arc<BcIds>> = opts.bc.as_ref().map(|_| Arc::new(BcIds::new(opts.bc_list.clone())));
-    let sorted = header.text.lines().next().is_some_and(|l| l.starts_with("@HD") && l.contains("SO:coordinate"));
-    if opts.bc.as_ref().is_some_and(|b| b.umi_dedup && b.umi_tag.is_some()) && !sorted {
-        anyhow::bail!("{}: UMI deduplication needs a BAM sorted by coordinate (@HD SO:coordinate; --no-umi-dedup to keep every read)", path.display());
-    }
+    // segments are settled, molecules and allele pages closed as the stream passes them: only a sorted file is read right
+    order::check_start(path)?;
     let t0 = std::time::Instant::now();
     // allele counts: the reference in memory, a stage adding the batches' pages in file order
-    let genome: Option<Arc<Genome>> = match (&opts.snp, &opts.bc) {
-        (Some(o), None) => {
-            if !sorted {
-                anyhow::bail!("{}: allele counts need a BAM sorted by coordinate (@HD SO:coordinate)", path.display());
-            }
-            Some(Genome::shared(o, &refs)?)
-        }
-        _ => None,
-    };
+    let genome: Option<Arc<Genome>> = opts.snp.as_ref().map(|o| Genome::shared(o, &refs)).transpose()?;
     let t_ref = t0.elapsed().as_secs_f64();
     let t1 = std::time::Instant::now();
 
     // the stages: every batch a task; mates whose partner lies in another batch to the pairers (a share of the names each); the
-    // tables assembled in file order while the stream runs (a barcode scan holds them until its ids are final)
+    // tables assembled in file order while the stream runs (without a barcode list under provisional ids, renumbered at the end)
     let group = pool.group();
     let npair = pool.width().max(1);
     let apps = appenders(&group);
@@ -133,19 +123,11 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
         &group,
         ORDER,
         "sjc-assemble",
-        Assembler { runs: Vec::new(), cur: Vec::new(), nseg: 0, held: None, done: None, hold: ids.as_ref().is_some_and(|i| !i.is_final()), npair, group: group.clone(), appenders: apps.clone() },
+        Assembler { runs: Vec::new(), cur: Vec::new(), nseg: 0, held: None, done: None, npair, group: group.clone(), appenders: apps.clone() },
         assemble,
     );
     let pairers: Vec<PairStage> = (0..npair).map(|k| Ordered::new(&group, ORDER, "sjc-pair", Pairer::new(mode, asm.clone(), k, npair), pair_batch)).collect();
-    let alleles: Option<AlStage> = genome.clone().map(|g| {
-        Ordered::new(&group, ORDER, "sjc-alleles", AlMerge { m: Some(Merger::new(g)), err: None }, |s: &mut AlMerge, b| {
-            if let (None, Some(m)) = (&s.err, s.m.as_mut()) {
-                if let Err(e) = m.add(b) {
-                    s.err = Some(e);
-                }
-            }
-        })
-    });
+    let alleles: Option<AlStage> = genome.clone().map(|g| Ordered::new(&group, ORDER, "sjc-alleles", Merger::new(g, &group), Merger::add));
     let ctx = Arc::new(ScanCtx {
         opts: opts.clone(),
         mode,
@@ -153,6 +135,7 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
         genome,
         locals: Mutex::new(Vec::new()),
         totals: Mutex::new(Default::default()),
+        spans: Mutex::new(Vec::new()),
         pairers,
         asm: asm.clone(),
         alleles,
@@ -169,9 +152,17 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
     group.wait();
     asm.flush();
     asm.with(assemble_finish);
+    if let Some(a) = &ctx.alleles {
+        a.with(Merger::close_all);
+    }
     group.wait();
     if let Some(e) = ctx.err.lock().unwrap().take() {
         return Err(e);
+    }
+    let mut spans = std::mem::take(&mut *ctx.spans.lock().unwrap());
+    spans.sort_unstable_by_key(|s| s.0);
+    if !order::in_order(spans.into_iter().map(|s| s.1)) {
+        return Err(order::unsorted(path));
     }
 
     let (mut stats, n_umi_dup, n_no_bc, n_off_list) = std::mem::take(&mut *ctx.totals.lock().unwrap());
@@ -182,20 +173,13 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
             n_unres += p.n;
         });
     }
-    let assembly = appenders__assembly(&apps, asm.with(|a| std::mem::take(&mut a.runs)));
     let (barcodes, remap) = ids.as_ref().map(|i| i.finish()).transpose()?.unwrap_or_default();
-    let t = assembly__finish(assembly, remap.as_deref());
+    let t = appenders__tabs(&apps, remap.as_deref());
     let t_finish = t1.elapsed().as_secs_f64() - t_stream;
-    let al_out: Option<Result<AlleleOut>> = ctx.alleles.as_ref().map(|a| {
-        if let Some(i) = a.gap() {
-            anyhow::bail!("allele counts: batch {i} never arrived");
-        }
-        a.with(|s| match (s.err.take(), s.m.take()) {
-            (Some(e), _) => Err(e),
-            (None, Some(m)) => m.finish(),
-            (None, None) => Err(anyhow::anyhow!("allele counts taken twice")),
-        })
-    });
+    if let Some(i) = ctx.alleles.as_ref().and_then(|a| a.gap()) {
+        anyhow::bail!("allele counts: batch {i} never arrived");
+    }
+    let al_out = ctx.alleles.as_ref().map(|a| a.with(|m| m.tables(opts.bc.is_some(), remap.as_deref())));
     let mut s = Sjc {
         sample: sample.to_string(),
         paired: stats.n_paired > 0,
@@ -227,12 +211,14 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
             m.barcodes = m.barcodes.with_reads(&reads);
         }
     }
-    if let Some(a) = al_out {
-        let (a, links) = a?;
+    if let Some((a, links, cells)) = al_out {
         if let Some(l) = &links {
             eprintln!("  [scan {}] allele links {}", sample, l.n);
         }
-        s.links = links;
+        if let Some(c) = &cells {
+            eprintln!("  [scan {}] alleles by cell {}", sample, c.n);
+        }
+        (s.links, s.cell_alleles) = (links, cells);
         eprintln!(
             "  [scan {}] alleles: reference {:.1}s, bases {}, mismatches {:.3}%, sites {}",
             sample,
@@ -275,10 +261,11 @@ impl Work for ScanCtx {
 
     /// The working state from the batches before (its maps keep their room).
     fn begin(&self) -> Local {
-        self.locals.lock().unwrap().pop().unwrap_or_else(|| Local { ids: self.ids.clone(), al: self.genome.clone().map(AlLocal::new), mode: self.mode, ..Default::default() })
+        self.locals.lock().unwrap().pop().unwrap_or_else(|| Local { ids: self.ids.clone(), al: self.genome.clone().map(|g| AlLocal::new(g, self.opts.bc.is_some())), mode: self.mode, ..Default::default() })
     }
 
     fn record(&self, lc: &mut Local, rec: Record<'_>) {
+        lc.span.see(rec);
         let f = *lc.first.get_or_insert((rec.ref_id(), rec.pos()));
         process(rec, &self.opts, lc, f);
     }
@@ -302,9 +289,10 @@ impl Work for ScanCtx {
         lc.seen.clear();
         let out = BatchOut {
             bound,
+            span: std::mem::take(&mut lc.span),
             counts: tables__counts(&mut lc.t),
             loose,
-            al: lc.al.as_mut().map(|a| a.take(0)),
+            al: lc.al.as_mut().map(|a| a.take(bound)),
             stats: std::mem::take(&mut lc.stats),
             n_umi_dup: std::mem::take(&mut lc.n_umi_dup),
             n_no_bc: std::mem::take(&mut lc.n_no_bc),
@@ -319,6 +307,7 @@ impl Work for ScanCtx {
             a.seq = seq;
             st.send(seq, a);
         }
+        self.spans.lock().unwrap().push((seq, o.span));
         let start = o.bound.unwrap_or((u32::MAX, 0));
         for (p, (rights, held, mols)) in self.pairers.iter().zip(o.loose) {
             p.send(seq, Loose { seq, start, rights, held, mols });
@@ -352,6 +341,45 @@ mod tests {
     }
     fn total(p: &ReadPolicy, s: &Sjc) -> u64 {
         p.iter_splice(s).map(|x| x.1 as u64).sum::<u64>() + p.iter_exon(s).map(|x| x.1 as u64).sum::<u64>()
+    }
+
+    /// Alleles of a barcode scan: the sites and links of all cells are those of a bulk scan, with a list of barcodes or without, in
+    /// large batches or small; the cells of a group give what a bulk scan of their reads alone gives; the file reads back the same.
+    #[test]
+    fn alleles_by_cell_add_up() {
+        use hesjc_sjc::{BcList, Ssjc};
+        let dir = std::env::temp_dir().join(format!("hesjc_cell_alleles_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let refs = [("1", 200_000), ("2", 200_000)];
+        let (bam, sub, fa) = (dir.join("t.bam"), dir.join("sub.bam"), dir.join("g.fa"));
+        testbam::write(&bam, &refs, testbam::sample(4000));
+        testbam::write(&sub, &refs, testbam::sample(4000).into_iter().filter(|a| matches!(testbam::cell(a), 2 | 5)).collect());
+        // the reference is A but for a C at every 37th position
+        let seq: String = (0..200_000).map(|i| if i % 37 == 5 { 'C' } else { 'A' }).collect();
+        std::fs::write(&fa, format!(">1\n{seq}\n>2\n{seq}\n")).unwrap();
+        std::fs::write(dir.join("g.fa.fai"), "1\t200000\t3\t200000\t200001\n2\t200000\t200007\t200000\t200001\n").unwrap();
+        std::fs::write(dir.join("list"), (3..10).map(|i| format!("C{i}\n")).collect::<String>()).unwrap();
+        let bulk = ScanOpts { snp: Some(crate::SnpOpts { links: true, ..crate::SnpOpts::new(fa) }), ..Default::default() };
+        let cells = ScanOpts { bc: Some(BcOpts { umi_tag: None, umi_dedup: false, ..Default::default() }), batch_bytes: 1 << 13, ..bulk.clone() };
+        let listed = ScanOpts { bc_list: Some(Arc::new(BcList::read(&dir.join("list")).unwrap())), batch_bytes: 1 << 20, ..cells.clone() };
+        let al = |s: &Sjc| (s.alleles.as_ref().unwrap().1.iter().collect::<Vec<_>>(), s.links.as_ref().unwrap().iter().collect::<Vec<_>>());
+
+        let (all, part) = (bam__sjc(&bam, "S", &bulk).unwrap(), bam__sjc(&sub, "S", &bulk).unwrap());
+        let (c, l) = (bam__sjc(&bam, "S", &cells).unwrap(), bam__sjc(&bam, "S", &listed).unwrap());
+        assert!(al(&all).0.len() > 1000 && al(&all).1.len() > 1000 && all.cell_alleles.is_none());
+        assert_eq!(al(&c).0, al(&all).0);
+        assert_eq!(c.cell_alleles.as_ref().unwrap().iter().collect::<Vec<_>>(), l.cell_alleles.as_ref().unwrap().iter().collect::<Vec<_>>());
+        assert_eq!(al(&c), al(&l));
+
+        let p = dir.join("S.ssjc");
+        c.write(&p).unwrap();
+        let s = Ssjc::of(Sjc::open(&p).unwrap(), &p).unwrap();
+        assert_eq!((al(&s.0), s.0.cell_alleles.as_ref().unwrap().n), (al(&c), c.cell_alleles.as_ref().unwrap().n));
+        // barcodes C3 - C9 are ids 1 - 7: cell k has id 7 - k
+        let of = |f: &dyn Fn(u32) -> bool| (0..8).map(|i| (i > 0 && f(7 - i)) as u32).collect::<Vec<u32>>();
+        assert_eq!(al(&s.select_groups(&of(&|_| true), &["all".into()])[0]), al(&all));
+        assert_eq!(al(&s.select_groups(&of(&|k| k == 2 || k == 5), &["two".into()])[0]), al(&part));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The pair section: a scan with it has the four tables of a scan without; appended later (`bam__pairs` + `append_pairs`) it is

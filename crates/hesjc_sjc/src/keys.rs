@@ -193,6 +193,12 @@ impl Canon for SpKey {
     fn lead(&self) -> (u32, u32) {
         (self.ref_id, self.j[0].0)
     }
+    fn same_pattern(&self, b: &Self) -> bool {
+        (self.ref_id, self.ori, self.xs, self.flags, self.pair, self.qual, self.clip, self.l, self.r) == (b.ref_id, b.ori, b.xs, b.flags, b.pair, b.qual, b.clip, b.l, b.r) && self.j == b.j
+    }
+    fn bc_mut(&mut self) -> &mut u32 {
+        &mut self.bc
+    }
 }
 
 impl Canon for ExKey {
@@ -201,6 +207,12 @@ impl Canon for ExKey {
     }
     fn lead(&self) -> (u32, u32) {
         (self.ref_id, self.start0)
+    }
+    fn same_pattern(&self, b: &Self) -> bool {
+        (self.ref_id, self.start0, self.alen, self.ori, self.flags, self.pair, self.qual, self.clip) == (b.ref_id, b.start0, b.alen, b.ori, b.flags, b.pair, b.qual, b.clip)
+    }
+    fn bc_mut(&mut self) -> &mut u32 {
+        &mut self.bc
     }
 }
 

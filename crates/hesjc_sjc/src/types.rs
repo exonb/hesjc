@@ -9,7 +9,8 @@
 //!   * `fpair` / `fpair_ex`: the optional pair section: every clean mate pair on one reference that is not merged, once, as the
 //!     union of both mates' blocks (`clip == MERGED_CLIP`)
 //!     In a barcode file with UMIs the pair section holds the molecules instead, each once (`Sjc::molecules`)
-//!   * `alleles` (`Site`) and `links` (`Link`): the optional allele counts and allele links of a `snp_fasta` scan
+//!   * `alleles` (`Site`) and `links` (`Link`): the optional allele counts and allele links of a `snp_fasta` scan;
+//!     in a barcode file the links carry their barcode, and `cell_alleles` (`CellSite`) has the counts of every cell
 //!
 //! Every kind of library is this one structure: `.sjc` (short reads), `.ssjc` (`bc`: cells or spots), `.lsjc` (`long`; with or
 //! without `bc`). They differ in how the scan reads the BAM tags, not in what is stored; a reader of the tables reads them all.
@@ -190,6 +191,14 @@ pub struct Site {
     pub n: [u32; 4],
 }
 
+/// The counts of one cell at an allele site (`site.n`: that cell's reads, the reference base included); its count in the table is
+/// its depth. Reads without a barcode are only in the `Site` of all reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellSite {
+    pub site: Site,
+    pub bc: u32,
+}
+
 /// One allele link: reads (the count of the record in its table) of the mate-level pattern `key` carry `base` (0..3 = A C G T)
 /// at (`ref_id`, `pos`). The pattern is the mate-level key without the bits set at pair resolution (flags::MERGED,
 /// flags::INCONS).
@@ -211,6 +220,8 @@ pub struct LKey {
     pub clip: u16,
     /// aligned blocks, 0-based half-open
     pub blocks: Vec<(u32, u32)>,
+    /// as in `SpKey`
+    pub bc: u32,
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------
@@ -237,6 +248,9 @@ pub trait Canon {
     /// every key at or after a read's start leads with a value at or after it, so a scan past a position has its keys before it
     /// final
     fn lead(&self) -> (u32, u32);
+    /// equal in every field before the barcode: such keys stand together in a table, ordered by barcode
+    fn same_pattern(&self, o: &Self) -> bool;
+    fn bc_mut(&mut self) -> &mut u32;
 }
 
 /// Memory a table borrows from its owner (e.g. a memory-mapped or shared region); the owner lives as long as the table.
@@ -451,6 +465,8 @@ pub struct Sjc {
     pub alleles: Option<(AlleleSpec, Tab<Site>)>,
     /// allele links (with `alleles`)
     pub links: Option<Tab<Link>>,
+    /// the counts of every cell at the sites of `alleles` (a barcode file with `alleles`)
+    pub cell_alleles: Option<Tab<CellSite>>,
     /// metadata (YAML): `scan:` / `reads:` made when written (`meta.rs`), the other sections kept (`bam:` the BAM header of the
     /// scan, `qc:` measures set later)
     pub meta: String,
@@ -492,6 +508,8 @@ pub mod table {
     pub const BARCODES: u8 = 8;
     /// the spliced pairs that are two mates of the tables (`pairs.rs`); `FPAIR` holds the others
     pub const PAIR_LINKS: u8 = 9;
+    /// allele counts by cell (`.ssjc`)
+    pub const CELL_ALLELES: u8 = 10;
 }
 
 /// An open `.sjc` file: its header and its block index (the last one written: things are added to a file by appending them, a

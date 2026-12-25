@@ -1,7 +1,7 @@
 //! One BAM record: its CIGAR into aligned blocks and indels, its flags and outcomes, then into the tables as a mate or held for
 //! its partner. [S-4, S-5]
 use crate::types::{Frag, Local, ScanOpts};
-use hesjc_sjc::{flags, outcome, pair, qual, Indel};
+use hesjc_sjc::{flags, outcome, pair, qual, Indel, LKey};
 use hesjc_bam::record::{flag, Aux, CIGAR_D, CIGAR_EQ, CIGAR_H, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S, CIGAR_X};
 use hesjc_bam::Record;
 use crate::{pair::*, tables::*};
@@ -179,10 +179,6 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
             return;
         }
     };
-    if let Some(a) = lc.al.as_mut() {
-        a.add(&rec, &lc.cig);
-    }
-    let linking = !indel && lc.al.as_ref().is_some_and(|a| a.linking());
     let mut fg = 0u8;
     if indel {
         fg |= flags::INDEL;
@@ -247,7 +243,7 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
         // outcomes only. Spliced ones stay: regtools (LeafCutter) counts their junctions
         return;
     }
-    let f = Frag {
+    let mut f = Frag {
         ref_id: rec.ref_id() as u32,
         ori: ori_code(fl),
         xs,
@@ -259,14 +255,6 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
         bc: 0,
         ind: if indel { Some(Box::new(Indel { net, cut: lc.cuts.clone() })) } else { None },
     };
-    if linking {
-        // the pattern as `add` keys it, without the bits pair resolution sets (an allele scan has no barcodes)
-        let key = || hesjc_sjc::LKey { ori: f.ori, xs: if f.blocks.len() > 1 { f.xs } else { 0 }, flags: f.flags, pair: f.pair, qual: f.qual, clip: f.clip, blocks: f.blocks.clone() };
-        if let Some(a) = lc.al.as_mut() {
-            a.link(&rec, &lc.cig, f.ref_id, key);
-        }
-    }
-    let mut f = f;
     if let Some(bo) = &opts.bc {
         // barcode (STARsolo writes "-" for reads without a valid one)
         match rec.aux(bo.tag) {
@@ -277,6 +265,7 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
             _ => lc.n_no_bc += 1,
         }
         if f.bc == 0 {
+            alleles(&rec, lc, &f);
             add_mate_or_pair(rec, opts, lc, first, f, pos, fl, fg);
             return;
         }
@@ -317,7 +306,18 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
             }
         }
     }
+    alleles(&rec, lc, &f);
     add_mate_or_pair(rec, opts, lc, first, f, pos, fl, fg);
+}
+
+/// The bases of a record counted and, unless it has an insertion or deletion, linked to its pattern as `add` keys it, without the
+/// bits pair resolution sets.
+fn alleles(rec: &Record, lc: &mut Local, f: &Frag) {
+    let Some(a) = lc.al.as_mut() else { return };
+    a.add(rec, &lc.cig, f.bc);
+    if a.linking() && f.flags & flags::INDEL == 0 {
+        a.link(rec, &lc.cig, f.ref_id, || LKey { ori: f.ori, xs: if f.blocks.len() > 1 { f.xs } else { 0 }, flags: f.flags, pair: f.pair, qual: f.qual, clip: f.clip, blocks: f.blocks.clone(), bc: f.bc });
+    }
 }
 
 /// A hash of a read name, eight bytes at a time (with the mates' starts in `MateKey`, it tells pairs apart).

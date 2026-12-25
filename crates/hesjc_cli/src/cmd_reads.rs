@@ -180,17 +180,29 @@ pub fn run(cmd: Cmd) -> Result<()> {
             let n = sjc::variants::run(&fs, &db, fa.as_ref(), &tg, min_depth, min_share, &mut w, pw.as_mut().map(|x| x as &mut dyn std::io::Write))?;
             println!("{} samples, {} sites in {} targets -> {}{}", files.len(), n, tg.len(), out.display(), paths.as_ref().map_or(String::new(), |p| format!(" (+ {})", p.display())));
         }
-        Cmd::Alleles { file, chrom } => {
+        Cmd::Alleles { file, chrom, by_cell } => {
             let s = sjc::open(&file)?;
             let a = s.alleles.as_ref().ok_or_else(|| anyhow!("{}: no allele table", file.display()))?;
-            let sites: Vec<sjc::Site> = match &chrom {
-                Some(c) => a.1.iter_ref(s.refs.iter().position(|r| &r.0 == c).ok_or_else(|| anyhow!("no reference {c}"))? as u32).map(|x| x.0).collect(),
-                None => a.1.iter().map(|x| x.0).collect(),
+            let refs = match &chrom {
+                Some(c) => {
+                    let r = s.refs.iter().position(|r| &r.0 == c).ok_or_else(|| anyhow!("no reference {c}"))? as u32;
+                    r..r + 1
+                }
+                None => 0..s.refs.len() as u32,
             };
             use std::io::Write;
             let mut w = std::io::BufWriter::new(std::io::stdout().lock());
-            for x in sites {
-                writeln!(w, "{}	{}	{}	{}	{}	{}	{}", s.refs[x.ref_id as usize].0, x.pos + 1, b"ACGT"[x.refb as usize] as char, x.n[0], x.n[1], x.n[2], x.n[3])?;
+            let line = |x: &sjc::Site| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", s.refs[x.ref_id as usize].0, x.pos + 1, b"ACGT"[x.refb as usize] as char, x.n[0], x.n[1], x.n[2], x.n[3]);
+            if by_cell {
+                let (Some(t), Some(m)) = (&s.cell_alleles, &s.bc) else { return Err(anyhow!("{}: no allele counts by cell", file.display())) };
+                let names = m.barcodes.strings();
+                for (x, _) in refs.flat_map(|r| t.iter_ref(r)) {
+                    writeln!(w, "{}\t{}", line(&x.site), &names[x.bc as usize - 1])?;
+                }
+            } else {
+                for (x, _) in refs.flat_map(|r| a.1.iter_ref(r)) {
+                    writeln!(w, "{}", line(&x))?;
+                }
             }
         }
         Cmd::SnpProbe { bam, fasta, threads, min_q, trim, dump_chrom, dump_out } => {

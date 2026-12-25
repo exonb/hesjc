@@ -194,7 +194,16 @@ reads are not linked: their number is covering reads minus linked reads. Low-qua
 (they are everywhere, would cost more than the links, and their share does not depend on the pattern). Alignments with
 indels are not linked, because their blocks do not show where bases were trimmed.
 
-Allele and link blocks are row layouts compressed with deflate: unlike patterns they are sparse and few.
+Bulk link blocks are a row layout compressed with deflate: unlike patterns they are sparse and few.
+
+In a barcode file the sites are those of all reads together, chosen by the same rule: a cell alone rarely has the reads to
+show a site. A further table holds the counts of every cell at them, one record per cell and site, the reference base
+included, so a cell without the variant is told from a cell without reads. Links carry their barcode, and there are many
+more of them, so their blocks are columns; a junction already seen in the link before costs one flag.
+
+Counting every base of every cell on the way would cost far more than the result. A read is therefore a run of reference
+bases (+1 at its start, -1 after its end) and its few other bases; when a page of positions is complete, the running
+sum of each cell is read at the sites only.
 
 ## 6. Scan engine
 
@@ -212,6 +221,10 @@ that each own a share of the read-name hashes and take batches in file order. An
 segment that lies before both the next batch's start and the earliest mate still waiting for its partner, and the six
 tables encode that segment's blocks in parallel. Memory therefore holds the batches in flight and the patterns that can
 still grow, not the sample's tables. Measured peak: about 0.22 × the BAM size (12.9 GB BAM, 16 threads, 2.8 GB).
+
+The settling, the molecules and the allele pages all rely on the order of the file. So a scan takes only a BAM sorted by
+coordinate, told by its records and not by its header: the first ones are checked before anything is read, all of them on
+the way. An unsorted file is an error that names `hesjc sam sort`; it is never sorted silently.
 
 ### 6.3 Determinism
 
@@ -308,9 +321,11 @@ the code. The codes are a table of the file like any other: sorted, delta coded,
 in the file when it is opened for a pass. Measured: 0.56 bytes a barcode for the 10x whitelist, one bit for a full grid.
 The count of a barcode in its table is its reads, so the reads per cell need no pass over the patterns.
 
-Ids are ranks of the sorted strings. Without a list they are known only at the end, and the scan holds its batches until
-then. With a list of the barcodes to keep (`--barcodes`: called cells, spots under tissue) every id is final from the
-first read, and the scan writes its tables as it goes, as a bulk scan does. Reads of other barcodes are kept without one:
+Ids are ranks of the sorted strings. Without a list they are known only at the end: the scan writes its tables as it goes
+under provisional ids, as a bulk scan does, and renumbers them when it is done. The barcode is one of the last fields of
+the order, so new ids move only patterns that are equal up to it, and no two become one: every block keeps its number of
+records and is written anew on its own. With a list of the barcodes to keep (`--barcodes`: called cells, spots under
+tissue) every id is final from the first read. Reads of other barcodes are kept without one:
 the file still holds every read of the sample, the ambient ones summed over barcodes. The lookup is an array of codes with a
 directory over their leading bits: no hash map, no lock, about 12 bytes a barcode.
 
@@ -318,7 +333,9 @@ directory over their leading bits: no hash map, no lock, about 12 bytes a barcod
 
 A `.sjc` with barcodes, read as pseudobulk samples per cell group. A molecule (barcode, UMI, alignment, mate) counts once.
 Its copies share a reference and start, so in a coordinate-sorted BAM (required for deduplication) the BAM reader cuts
-batches only between places, and a batch-local set sees every copy.
+batches only between places, and a batch-local set sees every copy. The copies count once in the alleles too.
+
+A group of cells gets the allele table and the links that a bulk scan of its reads alone would give.
 
 ### 11.3 `.lsjc`
 
@@ -412,6 +429,4 @@ annotation, then `hesjc_algo` and `hesjc_anno`), then the programs.
 - Duplicates are known only as the BAM marks them: a BAM without Picard / samtools markdup has no duplicate marks.
 - Mates are paired by a 64-bit name hash plus positions; a collision is possible, though unlikely at these sizes.
 - Non-overlapping pairs are never merged (§3.3).
-- A barcoded scan without a list of barcodes holds all batches until the end (barcode ids are renumbered), so its memory
-  is not bounded like a bulk scan's.
 - Barcodes are read from a string tag; platforms that write coordinates as integer tags are not read yet.

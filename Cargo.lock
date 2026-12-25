@@ -314,6 +314,7 @@ dependencies = [
  "he_rec",
  "he_template",
  "he_yml",
+ "he_zip",
  "hesjc_algo",
  "hesjc_anno",
  "hesjc_bam",

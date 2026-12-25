@@ -28,13 +28,15 @@ pub fn set_build(n: u32) {
 
 /// Floor of the build of a program linking this library: at least every `*_FORMAT_BUILD` of the formats it writes. Raise it
 /// together with a format build (the count started from 1750).
-pub const LIB_BUILD: u32 = 1986;
+pub const LIB_BUILD: u32 = 2108;
 
 /// `.sjc`: oldest writer build whose files are accepted / build of the current structure.
 pub const SJC_MIN_BUILD: u32 = 0;
 pub const SJC_FORMAT_BUILD: u32 = 700;
 /// `.ssjc` (barcode records): older builds cannot read it.
 pub const SSJC_FORMAT_BUILD: u32 = 1986;
+/// `.ssjc` with allele counts (links with barcodes).
+pub const SSJC_ALLELE_BUILD: u32 = 2108;
 /// `.jcdb`: the same.
 pub const JCDB_MIN_BUILD: u32 = 0;
 pub const JCDB_FORMAT_BUILD: u32 = 1800;

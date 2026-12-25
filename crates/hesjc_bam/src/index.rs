@@ -1,7 +1,8 @@
 //! The index (`.bai`) of a BAM file that has none. The records are read as the scan reads them (`stream_work`): every run makes
 //! the marks of its own stretch, in bytes from its start; joined in order, a table of the BGZF blocks turns them into file offsets.
-use crate::record::{flag, Record};
-use crate::write::{beside, bin, index, Marks, RefIndex};
+use crate::order::{in_order, unsorted, Span};
+use crate::record::Record;
+use crate::write::{beside, index, RefIndex, Stretch};
 use crate::{stream_work, StreamOpts, Work};
 use anyhow::{bail, ensure, Context, Result};
 use std::io::{Read, Seek, SeekFrom};
@@ -11,15 +12,10 @@ use std::sync::{Arc, Mutex};
 /// A run of records
 #[derive(Default)]
 struct Run {
-    /// by reference, in order
-    refs: Vec<(i32, Marks)>,
+    marks: Stretch,
     bytes: u64,
     records: u64,
-    no_place: u64,
-    /// its first and its last place (records without a reference come last)
-    first: Option<(u32, i32)>,
-    last: (u32, i32),
-    unsorted: bool,
+    span: Span,
 }
 
 #[derive(Default)]
@@ -38,27 +34,8 @@ impl Work for Indexer {
         let (from, to) = (r.bytes, r.bytes + 4 + rec.0.len() as u64);
         r.bytes = to;
         r.records += 1;
-        let here = (rec.ref_id() as u32, rec.pos());
-        r.unsorted |= r.first.is_some() && here < r.last;
-        r.first.get_or_insert(here);
-        r.last = here;
-        if rec.ref_id() < 0 {
-            r.no_place += 1;
-            return;
-        }
-        if r.refs.last().is_none_or(|x| x.0 != rec.ref_id()) {
-            r.refs.push((rec.ref_id(), Marks::default()));
-        }
-        let m = &mut r.refs.last_mut().unwrap().1;
-        let s = rec.pos().max(0);
-        let e = if rec.flag() & flag::UNMAPPED == 0 {
-            m.n += 1;
-            s + rec.ref_len().max(1) as i32
-        } else {
-            m.unmapped += 1;
-            s + 1
-        };
-        m.see(bin(s, e), s, e, from, to);
+        r.span.see(rec);
+        r.marks.see(rec, from, to);
     }
     fn finish(&self, r: Run) -> Run {
         r
@@ -97,6 +74,7 @@ fn blocks(path: &Path) -> Result<Vec<(u64, u64)>> {
 
 /// Index `path` into `path`.bai; the number of its records.
 pub fn write(path: &Path) -> Result<u64> {
+    crate::order::check_start(path)?;
     make(path).with_context(|| path.display().to_string())
 }
 
@@ -114,12 +92,13 @@ fn make(path: &Path) -> Result<u64> {
     let mut runs = std::mem::take(&mut *ix.runs.lock().unwrap());
     runs.sort_unstable_by_key(|r| r.0);
     let mut refs: Vec<RefIndex> = head.refs.iter().map(|_| RefIndex::default()).collect();
-    let (mut n, mut no_place, mut last) = (0, 0, (0, i32::MIN));
+    if !in_order(runs.iter().map(|r| r.1.span)) {
+        return Err(unsorted(path));
+    }
+    let (mut n, mut no_place) = (0, 0);
     let mut start = crate::stream::read_header(path)?.1 as u64;
     for (_, r) in &runs {
-        ensure!(!r.unsorted && r.first.is_none_or(|f| f >= last), "not sorted by coordinate");
-        last = r.last;
-        for (id, m) in &r.refs {
+        for (id, m) in &r.marks.refs {
             let Some(x) = refs.get_mut(*id as usize) else { bail!("a record names a reference that the header does not have") };
             x.add(m, |b| {
                 let b = start + b;
@@ -129,7 +108,7 @@ fn make(path: &Path) -> Result<u64> {
                 k.1 << 16 | (b - k.0)
             });
         }
-        (n, no_place, start) = (n + r.records, no_place + r.no_place, start + r.bytes);
+        (n, no_place, start) = (n + r.records, no_place + r.marks.no_place, start + r.bytes);
     }
     let bai = beside(path, ".bai");
     std::fs::write(&bai, index(&refs, no_place)).with_context(|| bai.display().to_string())?;

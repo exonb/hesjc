@@ -156,26 +156,39 @@ impl Acc {
         // a merged pair counts once, through its fragment (not again through its two mates)
         let bad = flags::MULTI | flags::SECONDARY | flags::SUPPL | flags::MERGED;
         let cell = |bc: u32| group_of.get(bc as usize).is_some_and(|&g| g > 0);
-        let mut blocks: Vec<(i64, i64)> = Vec::new();
+        let join = |mut a: Acc, b: Acc| {
+            a.add(&b);
+            a
+        };
         for t in [&s.splice, &s.fsplice] {
-            for (k, c) in t.iter() {
-                if k.flags & bad != 0 || !cell(k.bc) {
-                    continue;
-                }
-                let Some(Some(ci)) = cid.get(k.ref_id as usize) else { continue };
-                blocks.clear();
-                blocks.extend(k.blocks());
-                self.put(m, *ci, &blocks, c as f32);
-            }
+            let a = t.par_fold(
+                || (Acc::new(m), Vec::new()),
+                |(a, blocks), k, c| {
+                    if k.flags & bad != 0 || !cell(k.bc) {
+                        return;
+                    }
+                    let Some(Some(ci)) = cid.get(k.ref_id as usize) else { return };
+                    blocks.clear();
+                    blocks.extend(k.blocks());
+                    a.put(m, *ci, blocks, c as f32);
+                },
+                |a, b| (join(a.0, b.0), a.1),
+            );
+            self.add(&a.0);
         }
         for t in [&s.exon, &s.fexon] {
-            for (k, c) in t.iter() {
-                if k.flags & bad != 0 || !cell(k.bc) {
-                    continue;
-                }
-                let Some(Some(ci)) = cid.get(k.ref_id as usize) else { continue };
-                self.put(m, *ci, &[(k.start0 as i64, k.end0())], c as f32);
-            }
+            let a = t.par_fold(
+                || Acc::new(m),
+                |a, k, c| {
+                    if k.flags & bad != 0 || !cell(k.bc) {
+                        return;
+                    }
+                    let Some(Some(ci)) = cid.get(k.ref_id as usize) else { return };
+                    a.put(m, *ci, &[(k.start0 as i64, k.end0())], c as f32);
+                },
+                join,
+            );
+            self.add(&a);
         }
     }
 }

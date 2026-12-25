@@ -87,6 +87,10 @@ pub(crate) enum Cmd {
         /// barcode table (barcode,celltype): report reads and cells per cell type
         #[arg(long)]
         cells: Option<PathBuf>,
+        /// allele setting key=value (repeatable; the snp_* of `hesjc docs params`): snp_fasta=genome.fa counts the alleles of every
+        /// cell, snp_links=true also keeps which patterns carry them
+        #[arg(long = "set")]
+        set: Vec<String>,
     },
     /// long-read BAM(s) -> .lsjc: the tables of a .sjc for long reads, every read with all its introns and both ends, so that the other
     /// commands read it too; one per --bam into -o, named after the file stem (an up-to-date file is kept)
@@ -571,6 +575,9 @@ pub(crate) enum Cmd {
         file: PathBuf,
         #[arg(long)]
         chrom: Option<String>,
+        /// of a .ssjc: a line per cell and position, the barcode at its end
+        #[arg(long = "by-cell")]
+        by_cell: bool,
     },
     /// prototype: base mismatches of a coordinate-sorted BAM against the reference (sizes an allele table; writes nothing)
     #[command(hide = true)]

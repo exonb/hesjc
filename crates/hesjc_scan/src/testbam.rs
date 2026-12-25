@@ -4,6 +4,11 @@
 use crate::types::Aln;
 use std::path::Path;
 
+/// The cell of an alignment, 0 - 6: by the number in its name, so mates share it (its barcode: `C` and 9 less the cell)
+pub fn cell(a: &Aln) -> u32 {
+    a.name.bytes().filter(u8::is_ascii_digit).fold(0u32, |n, c| n.wrapping_mul(10) + (c - b'0') as u32) % 7
+}
+
 fn record(a: &Aln) -> Vec<u8> {
     let l_seq: usize = a.cigar.iter().filter(|c| matches!(c.0, 0 | 1 | 4 | 7 | 8)).map(|c| c.1 as usize).sum();
     let mut r: Vec<u8> = Vec::new();
@@ -23,10 +28,14 @@ fn record(a: &Aln) -> Vec<u8> {
     for &(op, len) in &a.cigar {
         r.extend_from_slice(&((len << 4) | op as u32).to_le_bytes());
     }
-    r.extend(std::iter::repeat_n(0x11u8, l_seq.div_ceil(2)));
-    r.extend(std::iter::repeat_n(30u8, l_seq));
+    // A, with a T now and then; a base of low quality now and then
+    let k = cell(a) as usize;
+    r.extend((0..l_seq.div_ceil(2)).map(|i| if (i + k) % 11 == 3 { 0x18u8 } else { 0x11 }));
+    r.extend((0..l_seq).map(|i| if i % 23 == 7 { 10u8 } else { 30 }));
     r.extend_from_slice(b"NHC");
     r.push(a.nh);
+    r.extend_from_slice(b"CBZ");
+    r.extend_from_slice(format!("C{}\0", 9 - k).as_bytes());
     let mut out = (r.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(&r);
     out

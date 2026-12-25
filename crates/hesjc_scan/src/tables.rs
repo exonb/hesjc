@@ -1,9 +1,9 @@
 //! The count tables of a scan: each batch counts its patterns in maps (`Tables`), hands them on sorted (`Counts`), and the
 //! assembler merges the batches in file order, encoding every pattern the scan has passed (`assemble`). Memory holds the batches
 //! in flight and the patterns that may still grow, not the whole sample. [S-6, S-P3]
-use crate::types::{Appenders, Assembler, Assembly, Counts, Frag, Mode, Part, ScanTabs, TabStage, Tables};
+use crate::types::{Appenders, Assembler, Counts, Frag, Mode, Part, ScanTabs, TabStage, Tables};
 use he_par::{Group, Ordered, HIGH, ORDER};
-use hesjc_sjc::{Rec, TabBuilder};
+use hesjc_sjc::{Rec, Tab, TabBuilder};
 use hesjc_sjc::{Canon, ExKey, SpKey};
 use he_hash::AHashMap;
 use std::sync::Arc;
@@ -129,16 +129,14 @@ fn dispatch(a: &mut Assembler, to: Option<(u32, u32)>) {
 
 /// The parts of one batch: what leads before both its start and every mate the pairers held after the previous batch is final.
 fn take_parts(a: &mut Assembler, parts: Vec<Part>) {
-    if !a.hold {
-        let start = parts.iter().find(|p| !p.pairer).and_then(|p| p.bound);
-        let w = match (start, a.held) {
-            (Some(s), Some(h)) => Some(s.min(h)),
-            (Some(s), None) => Some(s),
-            (None, h) => h,
-        };
-        if w.is_some() {
-            dispatch(a, w);
-        }
+    let start = parts.iter().find(|p| !p.pairer).and_then(|p| p.bound);
+    let w = match (start, a.held) {
+        (Some(s), Some(h)) => Some(s.min(h)),
+        (Some(s), None) => Some(s),
+        (None, h) => h,
+    };
+    if w.is_some() {
+        dispatch(a, w);
     }
     a.held = parts.iter().filter(|p| p.pairer).filter_map(|p| p.bound).min();
     a.runs.extend(parts.into_iter().filter(|p| !counts__empty(&p.counts)).map(|p| Arc::new(p.counts)));
@@ -150,7 +148,6 @@ fn counts__empty(c: &Counts) -> bool {
 
 /// The assembler stage: the parts of every batch (one from its batch task, one from each pairer) taken in file order. Before batch k
 /// is added, the segment up to its bound is settled (merged by a task from the buffered batches, appended in order by the appender).
-/// A barcode scan (`hold`, renumbered at the end) settles nothing: the batches stay in `runs`.
 pub(crate) fn assemble(a: &mut Assembler, p: Part) {
     if a.cur.first().is_some_and(|c| c.seq != p.seq) {
         let parts = std::mem::take(&mut a.cur);
@@ -169,10 +166,8 @@ pub(crate) fn assemble_finish(a: &mut Assembler) {
     if !parts.is_empty() {
         take_parts(a, parts);
     }
-    if !a.hold {
-        dispatch(a, None);
-        a.runs.clear();
-    }
+    dispatch(a, None);
+    a.runs.clear();
 }
 
 /// The appenders of a scan.
@@ -184,44 +179,15 @@ pub(crate) fn appenders(g: &Group) -> Appenders {
     Appenders { sp: st(g, "sjc-append-sp"), ex: st(g, "sjc-append-ex"), fsp: st(g, "sjc-append-fsp"), fex: st(g, "sjc-append-fex"), fpr: st(g, "sjc-append-fpr"), fpx: st(g, "sjc-append-fpx") }
 }
 
-/// The tables the appenders built (when they are idle), with the batches a barcode scan held.
-pub(crate) fn appenders__assembly(a: &Appenders, held: Vec<Arc<Counts>>) -> Assembly {
-    fn take<K: Rec + 'static>(s: &TabStage<K>) -> TabBuilder<K> {
-        s.with(std::mem::take)
-    }
-    Assembly { held, sp: take(&a.sp), ex: take(&a.ex), fsp: take(&a.fsp), fex: take(&a.fex), fpr: take(&a.fpr), fpx: take(&a.fpx) }
-}
-
-/// One table of a barcode scan: the patterns of all its batches, their barcodes renumbered by `rm`, sorted, equal keys added.
-fn settle<K: Canon + Send>(parts: Vec<Vec<(K, u32)>>, rm: Option<&[u32]>, bc: fn(&mut K) -> &mut u32) -> Vec<(K, u32)> {
-    let mut v: Vec<(K, u32)> = Vec::with_capacity(parts.iter().map(Vec::len).sum());
-    parts.into_iter().for_each(|p| v.extend(p));
-    if let Some(rm) = rm {
-        v.iter_mut().for_each(|x| *bc(&mut x.0) = rm[*bc(&mut x.0) as usize]);
-    }
-    he_par::sort_unstable_by(&mut v, |a, b| a.0.canon(&b.0));
-    v.dedup_by(|b, a| {
-        let same = a.0.canon(&b.0) == std::cmp::Ordering::Equal;
-        a.1 += if same { b.1 } else { 0 };
-        same
-    });
-    v
-}
-
-/// The assembled tables: a barcode scan's held batches renumbered by `remap` (its barcode ids) and settled after the others.
-pub(crate) fn assembly__finish(mut a: Assembly, remap: Option<&[u32]>) -> ScanTabs {
-    if !a.held.is_empty() {
-        let mut runs: Vec<Counts> = std::mem::take(&mut a.held).into_iter().map(Arc::unwrap_or_clone).collect();
-        fn all<T>(runs: &mut [Counts], pick: fn(&mut Counts) -> &mut Vec<T>) -> Vec<Vec<T>> {
-            runs.iter_mut().map(|r| std::mem::take(pick(r))).collect()
+/// The tables the appenders built (when they are idle); `remap`: the final id of each provisional barcode id of a scan without a list.
+pub(crate) fn appenders__tabs(a: &Appenders, remap: Option<&[u32]>) -> ScanTabs {
+    // a table at a time: its old blocks are let go before the next is renumbered
+    fn take<K: Rec + Canon + 'static>(s: &TabStage<K>, rm: Option<&[u32]>) -> Tab<K> {
+        let t = s.with(std::mem::take).finish();
+        match rm {
+            Some(rm) => t.renumbered(rm),
+            None => t,
         }
-        // a table at a time: its patterns are let go before the next is sorted
-        a.sp.extend(settle(all(&mut runs, |c| &mut c.sp), remap, |k| &mut k.bc));
-        a.ex.extend(settle(all(&mut runs, |c| &mut c.ex), remap, |k| &mut k.bc));
-        a.fsp.extend(settle(all(&mut runs, |c| &mut c.fsp), remap, |k| &mut k.bc));
-        a.fex.extend(settle(all(&mut runs, |c| &mut c.fex), remap, |k| &mut k.bc));
-        a.fpr.extend(settle(all(&mut runs, |c| &mut c.fpr), remap, |k| &mut k.bc));
-        a.fpx.extend(settle(all(&mut runs, |c| &mut c.fpx), remap, |k| &mut k.bc));
     }
-    (a.sp.finish(), a.ex.finish(), a.fsp.finish(), a.fex.finish(), a.fpr.finish(), a.fpx.finish())
+    (take(&a.sp, remap), take(&a.ex, remap), take(&a.fsp, remap), take(&a.fex, remap), take(&a.fpr, remap), take(&a.fpx, remap))
 }

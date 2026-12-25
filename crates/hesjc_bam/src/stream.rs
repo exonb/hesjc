@@ -34,6 +34,10 @@ impl Batch {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Its bytes, to keep, and where the first record starts; its place among the chunks in flight is free at once.
+    pub(crate) fn into_buf(mut self) -> (Vec<u8>, usize) {
+        (std::mem::take(&mut *self.c), self.start)
+    }
 }
 
 impl<'a> Iterator for BatchIter<'a> {
@@ -134,7 +138,7 @@ fn look_work<W: Work>(n_ref: i32, w: Arc<W>) -> impl Fn(&mut Ahead<W>, &[u8], bo
 }
 
 /// The fields of a record fit its length (a record read at a wrong start rarely does).
-fn fits(r: &[u8]) -> bool {
+pub(crate) fn fits(r: &[u8]) -> bool {
     if r.len() < 32 {
         return false;
     }

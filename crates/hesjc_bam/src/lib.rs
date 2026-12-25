@@ -3,7 +3,9 @@
 //! he_zip inflates the BGZF blocks in parallel and hands out chunks in file order; a framer cuts the records into batches and
 //! hands each to the consumer (`stream::stream`), or to an iterator (`BamStream`).
 pub mod index;
+pub mod order;
 pub mod record;
+pub mod sort;
 pub mod stream;
 pub mod types;
 pub mod write;

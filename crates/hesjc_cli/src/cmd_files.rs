@@ -103,11 +103,17 @@ pub fn run(cmd: Cmd) -> Result<()> {
                 println!("{}: pair section added ({} spliced + {} unspliced patterns, {:.1}s)", f.display(), p.fpair().len(), p.fpair_ex.len(), t.elapsed().as_secs_f64());
             }
         }
-        Cmd::Ssjc { bams, out, threads, barcode_tag, umi_tag, barcodes, no_umi_dedup, no_mate_merge, cells } => {
+        Cmd::Ssjc { bams, out, threads, barcode_tag, umi_tag, barcodes, no_umi_dedup, no_mate_merge, cells, set } => {
             he_par::init(threads, None);
+            if let Some(k) = set.iter().find(|k| !k.starts_with("snp_")) {
+                bail!("scan cells: --set takes the snp_* settings, not {k}");
+            }
+            let mut st = Settings::default();
+            st.set_all(&set)?;
             let opts = sjc::ScanOpts {
                 mate_merge: !no_mate_merge,
                 bc: Some(sjc::BcOpts { tag: bam_tag(&barcode_tag)?, umi_tag: if umi_tag.is_empty() { None } else { Some(bam_tag(&umi_tag)?) }, umi_dedup: !no_umi_dedup }),
+                snp: st.scan.snp.clone(),
                 bc_list: barcodes.as_deref().map(sjc::BcList::read).transpose()?.map(std::sync::Arc::new),
                 ..Default::default()
             };

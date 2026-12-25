@@ -116,7 +116,7 @@ pub fn probe(bam: &Path, fasta: &Path, threads: usize, min_q: u8, trim: u32, dum
                     flush(maxpos + 1, &mut ring, &seq, &mut flushed, &mut t, &mut out, dumping, cur)?;
                 }
                 if r.ref_id() < cur {
-                    bail!("BAM not sorted by coordinate");
+                    return Err(hesjc_bam::order::unsorted(bam));
                 }
                 cur = r.ref_id();
                 let (name, len) = &refs[cur as usize];
@@ -133,7 +133,7 @@ pub fn probe(bam: &Path, fasta: &Path, threads: usize, min_q: u8, trim: u32, dum
                 continue;
             }
             if p < last_pos {
-                bail!("BAM not sorted by coordinate");
+                return Err(hesjc_bam::order::unsorted(bam));
             }
             last_pos = p;
             flush(p, &mut ring, &seq, &mut flushed, &mut t, &mut out, dumping, cur)?;

@@ -117,8 +117,10 @@ hesjc export bam sjc/a.sjc --fasta genome.fa --region chr2:76700000-76900000 -o 
 | ... with the mate pairs, which `export dexseq` counts | `hesjc scan --bam a.bam -o sjc --pairs` |
 | ... with alleles, and the reads that carry them | `hesjc scan --bam a.bam -o sjc --set snp_fasta=genome.fa --set snp_links=true` |
 | single cells and spatial spots (STARsolo, Cell Ranger, Space Ranger) | `hesjc scan cells --bam x.bam -o cells --barcodes barcodes.tsv.gz` |
+| ... with the alleles of every cell, and the reads that carry them | `... --set snp_fasta=genome.fa --set snp_links=true` |
 | long reads, bulk or per cell | `hesjc scan long --bam ont.bam -o long [--barcode-tag CB --umi-tag UB]` |
 | recount3 samples and junction tables, without BAM files | `hesjc import recount3-split`, `hesjc import recount3`, `hesjc import` |
+| BAM sorted by coordinate, with its index; a scan needs it and refuses other files | `hesjc sam sort a.bam -o a.sorted.bam` |
 | BAM to `.bai`, the index of a sorted BAM file | `hesjc sam index a.bam` |
 | add mate pairs to files made without them | `hesjc scan pairs --bam a.bam sjc/a.sjc` |
 | bring older files to the current format | `hesjc file upgrade sjc/*.sjc` |
@@ -145,7 +147,7 @@ The everyday questions of samtools, under the same names:
 | `merge` | `hesjc sam merge lane1.sjc lane2.sjc -o sample.sjc`: lanes of one sample, without allele tables |
 | `quickcheck` | `hesjc sam quickcheck sjc/*.sjc`: complete and readable? Exit code 1 if not |
 | `index` | `hesjc sam index a.bam`: writes `a.bam.bai`, for programs that need it; a `.sjc` has its index inside |
-| `sort` | not needed: a `.sjc` is always in order |
+| `sort` | `hesjc sam sort a.bam -o a.sorted.bam`: a BAM by coordinate, with its index; `--mem 32G` limits the memory of the whole program. A `.sjc` is always in order |
 
 `coverage` and `depth` count unique fragments, a merged mate pair once. `--mates` counts every mate with the read filter of
 samtools. Deleted bases count as covered, as in `samtools depth -J`.
@@ -333,7 +335,7 @@ What `hesjc export bam` writes is a working copy of the stored patterns ([above]
 | file | holds |
 |---|---|
 | `.sjc` | bulk short reads: mates, fragments, mate pairs, optional alleles, metadata, quality values |
-| `.ssjc` | the same with a cell or spot barcode, UMI duplicates counted once; the molecules, each the union of its reads |
+| `.ssjc` | the same with a cell or spot barcode, the optional alleles counted per cell, UMI duplicates counted once; the molecules, each the union of its reads |
 | `.lsjc` | the same for long reads, per library or per cell: every read with all its introns and both ends |
 | `.jcdb` | an annotation |
 

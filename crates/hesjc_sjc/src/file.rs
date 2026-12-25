@@ -6,7 +6,7 @@ use crate::keys::sort_canon;
 use crate::meta::set_scan_pairs;
 use crate::pairs::pairs__links;
 use crate::tab::read_exact_at;
-use crate::types::{flags, outcome, table, Blk, Cur, ExKey, Link, Pairs, Rec, Site, Sjc, SjcFile, SpKey, Tab, MAGIC_PREFIX, VERSION};
+use crate::types::{flags, outcome, table, Blk, CellSite, Cur, ExKey, Link, Pairs, Rec, Site, Sjc, SjcFile, SpKey, Tab, MAGIC_PREFIX, VERSION};
 use anyhow::{anyhow, bail, Result};
 use hesjc_util::util::codec;
 use std::fs::File;
@@ -103,6 +103,9 @@ impl Sjc {
             if let Some(t) = &self.links {
                 e.push(put_table(table::LINKS, t, out, 0));
             }
+            if let Some(t) = &self.cell_alleles {
+                e.push(put_table(table::CELL_ALLELES, t, out, 0));
+            }
             if self.fpair_info {
                 // molecules of a barcode file are not pairs of mates: kept as they are
                 let p = if self.bc.is_some() { self.fpair().clone().into() } else { pairs__links(&self.splice, &self.exon, self.fpair()) };
@@ -156,6 +159,9 @@ impl Sjc {
         if x.blocks(table::LINKS).is_some() {
             s.links = Some(x.table::<Link>(table::LINKS, lazy)?);
         }
+        if x.blocks(table::CELL_ALLELES).is_some() {
+            s.cell_alleles = Some(x.table::<CellSite>(table::CELL_ALLELES, lazy)?);
+        }
         Ok(s)
     }
 
@@ -178,6 +184,7 @@ impl Sjc {
         // the tables a file has, without their blocks
         s.fpair_info = x.blocks(table::FPAIR).is_some();
         s.links = x.blocks(table::LINKS).map(|_| Tab::default());
+        s.cell_alleles = x.blocks(table::CELL_ALLELES).map(|_| Tab::default());
         Some(s)
     }
 
@@ -319,6 +326,9 @@ impl Sjc {
             ));
             if let Some(l) = &self.links {
                 s.push_str(&format!("allele links: {} (pattern x site x base)\n", l.len()));
+            }
+            if let Some(t) = &self.cell_alleles {
+                s.push_str(&format!("alleles by cell: {} (cell x site)\n", t.len()));
             }
         }
         s.push_str(&format!("records={} paired_records={}\n", self.stats.n_records, self.stats.n_paired));

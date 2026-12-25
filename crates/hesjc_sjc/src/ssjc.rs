@@ -2,7 +2,7 @@
 //!
 //! The same file as a `.sjc`, its records' `bc` set, `BcMeta` in the header and the barcodes as one more table (`barcode.rs`). A `Ssjc` is never fed to the bulk pipeline: `select_groups` turns it into ordinary bulk `Sjc` samples (one per
 //! cell group = pseudobulk), `cell_counts` gives per-cell totals.
-use crate::types::{BcMeta, Canon, CellMap, ExKey, Rec, Sjc, SpKey, Ssjc, Tab, TabBuilder};
+use crate::types::{AlleleSpec, BcMeta, Canon, CellMap, CellSite, Link, Rec, Site, Sjc, Ssjc, Tab, TabBuilder};
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -13,16 +13,44 @@ pub fn ssjc_path(dir: &Path, sample: &str) -> PathBuf {
 }
 
 /// Split one table by group (`grp[bc]`, 0 = dropped), summing the barcodes of a group. Records of one pattern are
-/// adjacent (bc is the last sort field) and a subsequence of a canonical table stays canonical.
-fn split_tab<K: Rec + Canon>(t: &Tab<K>, grp: &[u32], ng: usize, bc: impl Fn(&mut K) -> &mut u32) -> Vec<Tab<K>> {
+/// adjacent (bc is the last sort field) and a subsequence of a canonical table stays canonical. Runs of blocks are split apart, in
+/// parallel; a pattern whose records go over the end of a run belongs to the run it starts in.
+fn split_tab<K: Rec + Canon>(t: &Tab<K>, grp: &[u32], ng: usize) -> Vec<Tab<K>> {
+    let mut parts: Vec<Vec<Tab<K>>> = (0..ng).map(|_| Vec::new()).collect();
+    for run in he_par::map(&t.block_ranges(64), |&(a, z)| split_run(t, a, z, grp, ng)) {
+        parts.iter_mut().zip(run).for_each(|(p, x)| p.push(x));
+    }
+    parts.into_iter().map(Tab::concat).collect()
+}
+
+/// `split_tab` of the patterns that start in blocks `a..z`
+fn split_run<K: Rec + Canon>(t: &Tab<K>, a: usize, z: usize, grp: &[u32], ng: usize) -> Vec<Tab<K>> {
+    // the pattern the run before ends with: its records at the head of this run are not this run's
+    let mut before = a.checked_sub(1).and_then(|b| t.iter_blocks(b..a).last()).map(|x| x.0);
+    let mut left: usize = t.blocks()[a..z].iter().map(|b| b.n).sum();
+    let mut end: Option<K> = None;
     let mut bs: Vec<TabBuilder<K>> = (0..ng).map(|_| TabBuilder::new()).collect();
     let mut cur: Vec<Option<(K, u32)>> = (0..ng).map(|_| None).collect();
-    for (mut k, c) in t.iter() {
-        let g = grp.get(*bc(&mut k) as usize).copied().unwrap_or(0) as usize;
+    for (mut k, c) in t.iter_blocks(a..t.nblocks()) {
+        if left == 0 {
+            if before.is_some() || !end.as_ref().is_some_and(|e| e.same_pattern(&k)) {
+                break;
+            }
+        } else {
+            left -= 1;
+            if left == 0 {
+                end = Some(k.clone());
+            }
+            if before.as_ref().is_some_and(|b| b.same_pattern(&k)) {
+                continue;
+            }
+            before = None;
+        }
+        let g = grp.get(*k.bc_mut() as usize).copied().unwrap_or(0) as usize;
         if g == 0 {
             continue;
         }
-        *bc(&mut k) = 0;
+        *k.bc_mut() = 0;
         let g = g - 1;
         match &mut cur[g] {
             Some((ck, cc)) if ck.canon(&k) == std::cmp::Ordering::Equal => *cc += c,
@@ -39,6 +67,44 @@ fn split_tab<K: Rec + Canon>(t: &Tab<K>, grp: &[u32], ng: usize, bc: impl Fn(&mu
         }
     }
     bs.into_iter().map(|b| b.finish()).collect()
+}
+
+/// The allele table of every group: the counts of its cells added, the sites with `min_alt` of them not the reference (as a scan of
+/// the group's reads alone would keep).
+fn split_sites(t: &Tab<CellSite>, grp: &[u32], ng: usize, min_alt: u32) -> Vec<Tab<Site>> {
+    let mut bs: Vec<TabBuilder<Site>> = (0..ng).map(|_| TabBuilder::new()).collect();
+    let mut sums: Vec<Site> = vec![Site { ref_id: u32::MAX, pos: 0, refb: 0, n: [0; 4] }; ng];
+    let keep = |b: &mut TabBuilder<Site>, s: &Site| {
+        if s.alt() >= min_alt.max(1) {
+            b.push(s, s.depth());
+        }
+    };
+    for (x, _) in t.iter() {
+        let g = grp.get(x.bc as usize).copied().unwrap_or(0) as usize;
+        if g == 0 {
+            continue;
+        }
+        let s = &mut sums[g - 1];
+        if (s.ref_id, s.pos) != (x.site.ref_id, x.site.pos) {
+            keep(&mut bs[g - 1], s);
+            *s = Site { n: [0; 4], ..x.site };
+        }
+        (0..4).for_each(|k| s.n[k] += x.site.n[k]);
+    }
+    bs.into_iter().zip(sums).map(|(mut b, s)| { keep(&mut b, &s); b.finish() }).collect()
+}
+
+/// The links at the positions of `sites`.
+fn links_at(t: &Tab<Link>, sites: &Tab<Site>) -> Tab<Link> {
+    let mut b = TabBuilder::new();
+    let mut at = sites.iter().map(|x| (x.0.ref_id, x.0.pos)).peekable();
+    for (l, n) in t.iter() {
+        while at.next_if(|&s| s < l.lead()).is_some() {}
+        if at.peek() == Some(&l.lead()) {
+            b.push(&l, n);
+        }
+    }
+    b.finish()
 }
 
 impl Ssjc {
@@ -61,9 +127,14 @@ impl Ssjc {
         let ng = names.len();
         let s = &self.0;
         let ((sp, ex), ((fsp, fex), (fpr, fpx))) = he_par::join(
-            || he_par::join(|| split_tab(&s.splice, group_of, ng, |k: &mut SpKey| &mut k.bc), || split_tab(&s.exon, group_of, ng, |k: &mut ExKey| &mut k.bc)),
-            || he_par::join(|| he_par::join(|| split_tab(&s.fsplice, group_of, ng, |k: &mut SpKey| &mut k.bc), || split_tab(&s.fexon, group_of, ng, |k: &mut ExKey| &mut k.bc)), || he_par::join(|| split_tab(s.fpair(), group_of, ng, |k: &mut SpKey| &mut k.bc), || split_tab(&s.fpair_ex, group_of, ng, |k: &mut ExKey| &mut k.bc))),
+            || he_par::join(|| split_tab(&s.splice, group_of, ng), || split_tab(&s.exon, group_of, ng)),
+            || he_par::join(|| he_par::join(|| split_tab(&s.fsplice, group_of, ng), || split_tab(&s.fexon, group_of, ng)), || he_par::join(|| split_tab(s.fpair(), group_of, ng), || split_tab(&s.fpair_ex, group_of, ng))),
         );
+        let (al, lk) = he_par::join(
+            || s.alleles.as_ref().zip(s.cell_alleles.as_ref()).map(|((spec, _), t)| (spec, split_sites(t, group_of, ng, spec.min_alt).into_iter())),
+            || s.links.as_ref().map(|t| split_tab(t, group_of, ng).into_iter()),
+        );
+        let (mut al, mut lk) = (al, lk);
         let (mut sp, mut ex, mut fsp, mut fex, mut fpr, mut fpx) = (sp.into_iter(), ex.into_iter(), fsp.into_iter(), fex.into_iter(), fpr.into_iter(), fpx.into_iter());
         names
             .iter()
@@ -83,6 +154,9 @@ impl Ssjc {
                     ..Default::default()
                 };
                 o.set_tabs(sp.next().unwrap(), ex.next().unwrap(), fsp.next().unwrap(), fex.next().unwrap());
+                // the bases counted are known of the file, not of a group (0: not known)
+                o.alleles = al.as_mut().map(|(spec, t)| (AlleleSpec { bases: 0, mismatches: 0, ..spec.clone() }, t.next().unwrap()));
+                o.links = lk.as_mut().map(|t| t.next().unwrap()).zip(o.alleles.as_ref()).map(|(t, a)| links_at(&t, &a.1));
                 (o.pairs, o.fpair_ex) = (fpr.next().unwrap().into(), fpx.next().unwrap());
                 // the scan statistics are per file, not per group: the group's totals stand in (library-size use)
                 o.stats.n_records = o.splice.iter().map(|x| x.1 as u64).sum::<u64>() + o.exon.iter().map(|x| x.1 as u64).sum::<u64>();
@@ -179,7 +253,7 @@ impl CellMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Barcodes;
+    use crate::types::{Barcodes, ExKey, SpKey};
 
     #[test]
     fn roundtrip_and_pseudobulk() {
@@ -202,5 +276,31 @@ mod tests {
         // T = cells 1 and 2: the pattern at 100 sums to 5, the pattern at 400 is 1; exon 5
         assert_eq!(v[1].splice.iter().map(|x| (x.0.j[0].0, x.1, x.0.bc)).collect::<Vec<_>>(), vec![(100, 5, 0), (400, 1, 0)]);
         assert_eq!(v[1].exon.iter().map(|x| x.1).sum::<u32>(), 5);
+    }
+
+    /// patterns whose records go over the ends of blocks, one of them over several whole blocks, against the sums record by record
+    #[test]
+    fn split_over_block_ends() {
+        let nbc = 3 * ExKey::BLOCK as u32;
+        let key = |ref_id: u32, start0: u32, bc: u32| ExKey { ref_id, ori: 1, flags: 0, pair: 0, qual: 0, clip: 0, start0, alen: 90, bc, net: 0 };
+        let mut v: Vec<(ExKey, u32)> = Vec::new();
+        for (r, starts) in [(0, 50_000), (1, 1), (2, 30_000)] {
+            for s in 0..starts {
+                let cells = if r == 1 { nbc } else { 1 + s % 7 };
+                v.extend((1..=cells).map(|bc| (key(r, s, bc), 1 + (s + bc) % 3)));
+            }
+        }
+        let grp: Vec<u32> = (0..=nbc).map(|b| b % 4).collect();
+        let got = split_tab(&Tab::from_slice(&v), &grp, 3);
+        for (g, t) in got.iter().enumerate() {
+            let mut want: Vec<(ExKey, u32)> = Vec::new();
+            for (k, c) in v.iter().filter(|x| grp[x.0.bc as usize] as usize == g + 1) {
+                match want.last_mut() {
+                    Some((l, n)) if (l.ref_id, l.start0) == (k.ref_id, k.start0) => *n += c,
+                    _ => want.push((ExKey { bc: 0, ..k.clone() }, *c)),
+                }
+            }
+            assert!(t.iter().eq(want), "group {}", g + 1);
+        }
     }
 }

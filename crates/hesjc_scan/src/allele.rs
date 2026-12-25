@@ -7,18 +7,22 @@
 //! bases at both ends of every block left out (alignment ends and splice sites carry most misplaced bases), N in the read or the
 //! reference left out. A fragment counts once: where the mates of a proper pair overlap, only the mate that starts later counts.
 //!
-//! The scan workers count the bases of each batch into pages of `PAGE` positions; one thread adds the pages in file order and
+//! The scan workers count the bases of each batch into pages of `PAGE` positions; one stage adds the pages in file order and
 //! closes a page once the batches still to come all start after it (the BAM is sorted by coordinate), so the counts of a site
-//! are complete before it is tested.
-use crate::types::{AlLocal, BatchCounts, Genome, Merger, Page, SnpOpts, PAGE};
+//! are complete before it is tested. The rows of closed pages are made by tasks and encoded as they come: memory holds the open
+//! pages, not the tables.
+//!
+//! A barcode scan has the sites of all its reads together, chosen as in a bulk scan, and for every cell its counts at them
+//! (`CellCounts`). The copies of a molecule count once, as in the read tables.
+use crate::types::{AlLocal, AlRows, AlTabs, AlleleOut, BatchCounts, CellCounts, CellObs, Genome, Merger, OpenPage, Page, SnpOpts, PAGE};
 use anyhow::{bail, Result};
-use he_hash::{AHashMap, AHashSet};
+use he_hash::AHashMap;
+use he_par::{Group, Ordered, HIGH, ORDER};
 use hesjc_jcdb::fasta::Fasta;
 use hesjc_sjc::alleles::ref_fp;
-use hesjc_sjc::{AlleleSpec, LKey, Link, Site, Tab};
+use hesjc_sjc::{AlleleSpec, Canon, CellSite, LKey, Link, Rec, Site, Tab, TabBuilder};
 use hesjc_bam::record::{flag, Aux, CIGAR_D, CIGAR_EQ, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S, CIGAR_X};
 use hesjc_bam::Record;
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 
@@ -102,11 +106,72 @@ fn new_page() -> Page {
     vec![[0u32; 4]; PAGE].into_boxed_slice().try_into().expect("page size")
 }
 
+/// (reference, page) as one number, in table order
+#[inline]
+fn page_of(ref_id: u32, pos: u32) -> u64 {
+    (ref_id as u64) << 32 | (pos as usize / PAGE) as u64
+}
 
+/// entries of equal key summed, those that cancel out dropped
+fn summed(v: &mut CellCounts) {
+    v.dedup_by(|x, kept| {
+        let same = x.0 == kept.0;
+        if same {
+            kept.1 += x.1;
+        }
+        same
+    });
+    v.retain(|x| x.1 != 0);
+}
+
+impl CellObs {
+    fn put(&mut self, pos: u32, kind: u8, n: i32) {
+        self.v.push((page_of(self.ref_id, pos), ((self.bc as u64) << 16 | (pos as u64 % PAGE as u64) << 3 | kind as u64, n)));
+    }
+    /// the read has base `a` at `x`, the reference `r`
+    #[inline]
+    fn see(&mut self, x: u32, a: u8, r: u8) {
+        if a != r {
+            return self.put(x, 1 + a, 1);
+        }
+        if self.run.1 != x {
+            self.end_run();
+            self.run.0 = x;
+        }
+        self.run.1 = x + 1;
+    }
+    fn end_run(&mut self) {
+        let (mut s, e) = std::mem::take(&mut self.run);
+        while s < e {
+            // a run is cut at the end of a page, where every depth ends
+            let next = (s / PAGE as u32 + 1) * PAGE as u32;
+            self.put(s, 0, 1);
+            if e < next {
+                self.put(e, 0, -1);
+            }
+            s = next;
+        }
+    }
+    /// The batch's entries by page, summed.
+    fn take(&mut self) -> Vec<(u64, CellCounts)> {
+        self.v.sort_unstable_by_key(|x| (x.0, x.1 .0));
+        let out = self
+            .v
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|p| {
+                let mut c: CellCounts = p.iter().map(|x| x.1).collect();
+                summed(&mut c);
+                (p[0].0, c)
+            })
+            .collect();
+        self.v.clear();
+        out
+    }
+}
 
 impl AlLocal {
-    pub fn new(g: Arc<Genome>) -> AlLocal {
-        AlLocal { g, pages: AHashMap::default(), pv: Vec::new(), first: None, bases: 0, mismatches: 0, links: Vec::new(), lkeys: Vec::new(), obs: Vec::new() }
+    pub fn new(g: Arc<Genome>, by_cell: bool) -> AlLocal {
+        AlLocal { g, pages: AHashMap::default(), pv: Vec::new(), cells: by_cell.then(CellObs::default), bases: 0, mismatches: 0, links: Vec::new(), lkeys: Vec::new(), obs: Vec::new() }
     }
 
     /// the scan keeps allele links
@@ -182,8 +247,8 @@ impl AlLocal {
         }
     }
 
-    /// Count the bases of one record (`cig`: its CIGAR).
-    pub fn add(&mut self, rec: &Record, cig: &[(u8, u32)]) {
+    /// Count the bases of one record (`cig`: its CIGAR; `bc`: its barcode).
+    pub fn add(&mut self, rec: &Record, cig: &[(u8, u32)], bc: u32) {
         let fl = rec.flag();
         if fl & (flag::UNMAPPED | flag::SECONDARY | flag::SUPPLEMENTARY | flag::QCFAIL | flag::DUP) != 0 || rec.ref_id() < 0 {
             return;
@@ -197,9 +262,6 @@ impl AlLocal {
             _ => return,
         };
         let pos = rec.pos().max(0) as u32;
-        if self.first.is_none() {
-            self.first = Some((rid, pos));
-        }
         // the earlier mate of an overlapping proper pair stops where its mate starts (a fragment counts once)
         let mut stop = u32::MAX;
         if fl & flag::PAIRED != 0 && fl & flag::PROPER_PAIR != 0 && fl & flag::MATE_UNMAPPED == 0 && rec.mate_ref_id() == rec.ref_id() {
@@ -212,6 +274,10 @@ impl AlLocal {
         let (min_q, trim) = (self.g.spec.min_q, self.g.spec.trim as u32);
         let (mut rp, mut qp) = (pos, 0usize);
         let mut cur: (u64, usize) = (u64::MAX, 0);
+        let mut cell = self.cells.as_mut().filter(|_| bc != 0);
+        if let Some(c) = cell.as_mut() {
+            (c.ref_id, c.bc) = (rid, bc);
+        }
         for &(op, l) in cig {
             match op {
                 CIGAR_M | CIGAR_EQ | CIGAR_X => {
@@ -230,7 +296,7 @@ impl AlLocal {
                             if a > 3 || r > 3 {
                                 continue;
                             }
-                            let key = (rid as u64) << 32 | (x as usize / PAGE) as u64;
+                            let key = page_of(rid, x);
                             if key != cur.0 {
                                 let pv = &mut self.pv;
                                 let i = *self.pages.entry(key).or_insert_with(|| {
@@ -242,6 +308,9 @@ impl AlLocal {
                             self.pv[cur.1].1[x as usize % PAGE][a as usize] += 1;
                             self.bases += 1;
                             self.mismatches += (a != r) as u64;
+                            if let Some(c) = cell.as_mut() {
+                                c.see(x, a, r);
+                            }
                         }
                     }
                     rp += l;
@@ -252,16 +321,20 @@ impl AlLocal {
                 _ => {}
             }
         }
+        if let Some(c) = cell {
+            c.end_run();
+        }
     }
 
-    /// the counts of the batch just finished
-    pub fn take(&mut self, seq: u64) -> BatchCounts {
+    /// the counts of the batch just finished, which starts at `first`
+    pub fn take(&mut self, first: Option<(u32, u32)>) -> BatchCounts {
         self.pages.clear();
         let pages = std::mem::take(&mut self.pv);
         let b = BatchCounts {
-            seq,
-            first: self.first.take(),
+            seq: 0,
+            first,
             pages,
+            cells: self.cells.as_mut().map(CellObs::take).unwrap_or_default(),
             bases: self.bases,
             mismatches: self.mismatches,
             links: std::mem::take(&mut self.links),
@@ -273,115 +346,153 @@ impl AlLocal {
 }
 
 
-impl Merger {
-    pub fn new(g: Arc<Genome>) -> Merger {
-        Merger {
-            g,
-            open: BTreeMap::new(),
-            last_first: None,
-            sites: Vec::new(),
-            bases: 0,
-            mismatches: 0,
-            lopen: BTreeMap::new(),
-            closed: AHashSet::default(),
-            links: Vec::new(),
+/// entries by cell a page gathers before they are summed
+const PACK: usize = 1 << 22;
+
+impl OpenPage {
+    fn add_cells(&mut self, c: CellCounts) {
+        self.cells.extend(c);
+        if self.cells.len() > PACK.max(2 * self.packed) {
+            self.pack();
+            self.packed = self.cells.len();
         }
+    }
+    fn pack(&mut self) {
+        he_par::sort_unstable_by(&mut self.cells, |a, b| a.0.cmp(&b.0));
+        summed(&mut self.cells);
+    }
+
+    /// The rows of a complete page.
+    fn close(mut self, g: &Genome, key: u64, out: &mut AlRows) {
+        let Some(p) = self.n.take() else { return };
+        let (ref_id, base) = ((key >> 32) as u32, (key & 0xffff_ffff) as u32 * PAGE as u32);
+        let seq = &g.seqs[ref_id as usize];
+        let from = out.sites.len();
+        for (i, c) in p.iter().enumerate().filter(|x| *x.1 != [0; 4]) {
+            let x = Site { ref_id, pos: base + i as u32, refb: seq[base as usize + i], n: *c };
+            if x.refb < 4 && x.alt() >= g.spec.min_alt {
+                out.sites.push((x, x.depth()));
+            }
+        }
+        let sites = &out.sites[from..];
+        if sites.is_empty() {
+            return;
+        }
+        let mut v = std::mem::take(&mut self.links);
+        v.retain(|x| sites.binary_search_by_key(&x.0, |s| s.0.pos).is_ok());
+        v.sort_unstable();
+        out.links.extend(v.chunk_by(|a, b| a == b).map(|l| (Link { ref_id, pos: l[0].0, base: l[0].1, key: (*l[0].2).clone() }, l.len() as u32)));
+
+        self.pack();
+        let at = out.cells.len();
+        let off = |e: &(u64, i32)| base + ((e.0 & 0xffff) >> 3) as u32;
+        for c in self.cells.chunk_by(|a, b| a.0 >> 16 == b.0 >> 16) {
+            let bc = (c[0].0 >> 16) as u32;
+            // the cell's depth in reference bases as the sites pass
+            let (mut i, mut depth) = (0, 0i32);
+            for (s, _) in &sites[sites.partition_point(|s| s.0.pos < off(&c[0]))..] {
+                let mut n = [0u32; 4];
+                while i < c.len() && off(&c[i]) <= s.pos {
+                    match (c[i].0 & 7) as usize {
+                        0 => depth += c[i].1,
+                        k if off(&c[i]) == s.pos => n[k - 1] = c[i].1 as u32,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                n[s.refb as usize] = depth as u32;
+                if n != [0; 4] {
+                    let site = Site { n, ..*s };
+                    out.cells.push((CellSite { site, bc }, site.depth()));
+                } else if i == c.len() {
+                    break;
+                }
+            }
+        }
+        out.cells[at..].sort_unstable_by(|a, b| a.0.canon(&b.0));
+    }
+}
+
+/// Blocks encoded side by side
+const TOGETHER: usize = 16;
+
+fn gather<K: Rec>(t: &mut TabBuilder<K>, held: &mut Vec<(K, u32)>, mut rows: Vec<(K, u32)>) {
+    held.append(&mut rows);
+    if held.len() >= TOGETHER * K::BLOCK {
+        t.extend(std::mem::take(held));
+    }
+}
+
+impl Merger {
+    pub fn new(g: Arc<Genome>, group: &Group) -> Merger {
+        let tabs = Ordered::new(group, ORDER, "sjc-append-alleles", AlTabs::default(), |t: &mut AlTabs, r: AlRows| {
+            t.sites.extend(r.sites);
+            gather(&mut t.links, &mut t.held.links, r.links);
+            gather(&mut t.cells, &mut t.held.cells, r.cells);
+        });
+        Merger { g, group: group.clone(), tabs, open: Default::default(), last: (0, 0), n: 0, bases: 0, mismatches: 0 }
     }
 
     /// the next batch in file order
-    pub fn add(&mut self, b: BatchCounts) -> Result<()> {
+    pub fn add(&mut self, b: BatchCounts) {
         self.bases += b.bases;
         self.mismatches += b.mismatches;
         if let Some(f) = b.first {
-            if self.last_first.is_some_and(|l| f < l) {
-                bail!("allele counts need a BAM sorted by coordinate");
+            if f < self.last {
+                // not sorted: the scan finds it in the places of the batches and gives no file
+                return;
             }
-            self.last_first = Some(f);
+            self.last = f;
             // every read still to come starts at or after f: the pages before it are complete
-            let bound = (f.0 as u64) << 32 | (f.1 as usize / PAGE) as u64;
-            self.close_below(bound);
+            self.close_below(page_of(f.0, f.1));
         }
-        if !b.links.is_empty() {
-            let keys: Vec<Arc<LKey>> = b.lkeys.into_iter().map(Arc::new).collect();
-            for (rid, x, base, k) in b.links {
-                let page = (rid as u64) << 32 | (x as usize / PAGE) as u64;
-                self.lopen.entry(page).or_default().push((x, base, keys[k as usize].clone()));
-            }
+        let keys: Vec<Arc<LKey>> = b.lkeys.into_iter().map(Arc::new).collect();
+        for (r, x, base, k) in b.links {
+            self.open.entry(page_of(r, x)).or_default().links.push((x, base, keys[k as usize].clone()));
         }
         for (k, p) in b.pages {
-            match self.open.get_mut(&k) {
-                Some(d) => {
-                    for (x, y) in d.iter_mut().zip(p.iter()) {
-                        for i in 0..4 {
-                            x[i] += y[i];
-                        }
-                    }
-                }
-                None => {
-                    self.open.insert(k, p);
-                }
+            match &mut self.open.entry(k).or_default().n {
+                Some(d) => d.iter_mut().zip(p.iter()).for_each(|(x, y)| (0..4).for_each(|i| x[i] += y[i])),
+                n => *n = Some(p),
             }
         }
-        Ok(())
+        for (k, c) in b.cells {
+            self.open.entry(k).or_default().add_cells(c);
+        }
     }
 
     fn close_below(&mut self, bound: u64) {
-        while let Some(e) = self.open.first_entry() {
-            if *e.key() >= bound {
-                break;
-            }
-            let (k, p) = e.remove_entry();
-            self.close(k, &p);
+        let rest = self.open.split_off(&bound);
+        let done = std::mem::replace(&mut self.open, rest);
+        if done.is_empty() {
+            return;
         }
-        // the links below the bound: every site of their pages is known now (a page of links closes with its allele page)
-        while let Some(e) = self.lopen.first_entry() {
-            if *e.key() >= bound {
-                break;
-            }
-            let (k, mut v) = e.remove_entry();
-            let rid = (k >> 32) as u32;
-            v.retain(|x| self.closed.contains(&((rid as u64) << 32 | x.0 as u64)));
-            v.sort_unstable();
-            let mut i = 0;
-            while i < v.len() {
-                let mut j = i + 1;
-                while j < v.len() && v[j] == v[i] {
-                    j += 1;
-                }
-                self.links.push((Link { ref_id: rid, pos: v[i].0, base: v[i].1, key: (*v[i].2).clone() }, (j - i) as u32));
-                i = j;
-            }
-        }
-        self.closed.clear();
+        let (g, tabs, id) = (self.g.clone(), self.tabs.clone(), self.n);
+        self.n += 1;
+        self.group.spawn(HIGH, "sjc-alleles-close", move || {
+            let mut out = AlRows::default();
+            done.into_iter().for_each(|(k, p)| p.close(&g, k, &mut out));
+            tabs.send(id, out);
+        });
     }
 
-    fn close(&mut self, key: u64, p: &[[u32; 4]; PAGE]) {
-        let rid = (key >> 32) as u32;
-        let base = (key & 0xffff_ffff) as usize * PAGE;
-        let seq = &self.g.seqs[rid as usize];
-        for (i, c) in p.iter().enumerate() {
-            if *c == [0; 4] {
-                continue;
-            }
-            let r = seq[base + i];
-            if r > 3 {
-                continue;
-            }
-            let alt = c[0] + c[1] + c[2] + c[3] - c[r as usize];
-            if alt >= self.g.spec.min_alt {
-                if self.g.links {
-                    self.closed.insert((rid as u64) << 32 | (base + i) as u64);
-                }
-                self.sites.push((Site { ref_id: rid, pos: (base + i) as u32, refb: r, n: *c }, c.iter().sum()));
-            }
-        }
-    }
-
-    /// every batch added: the table
-    pub fn finish(mut self) -> Result<((AlleleSpec, Tab<Site>), Option<Tab<Link>>)> {
+    /// every batch added: the pages left (their rows are in the tables once the group is idle)
+    pub fn close_all(&mut self) {
         self.close_below(u64::MAX);
+    }
+
+    /// The tables. `by_cell`: a barcode scan; `remap`: as for the read tables.
+    pub fn tables(&self, by_cell: bool, remap: Option<&[u32]>) -> AlleleOut {
+        fn done<K: Rec + Canon>(b: TabBuilder<K>, rm: Option<&[u32]>) -> Tab<K> {
+            match rm {
+                Some(rm) => b.finish().renumbered(rm),
+                None => b.finish(),
+            }
+        }
+        let mut t = self.tabs.with(std::mem::take);
+        t.links.extend(std::mem::take(&mut t.held.links));
+        t.cells.extend(std::mem::take(&mut t.held.cells));
         let spec = AlleleSpec { bases: self.bases, mismatches: self.mismatches, ..self.g.spec.clone() };
-        let links = self.g.links.then(|| Tab::from_slice(&self.links));
-        Ok(((spec, Tab::from_slice(&self.sites)), links))
+        ((spec, t.sites.finish()), self.g.links.then(|| done(t.links, remap)), by_cell.then(|| done(t.cells, remap)))
     }
 }

@@ -3,7 +3,7 @@
 //! one reference) with its rules (`AlleleSpec`, in the header); the scan that counts them is `hesjc_scan`.
 use crate::col::{get_long, put_long, put_varint};
 use crate::header::put_str;
-use crate::types::{AlleleSpec, Cur, Rec, Site};
+use crate::types::{AlleleSpec, Canon, CellSite, Cur, Rec, Site};
 use anyhow::{bail, Context, Result};
 use hesjc_util::util::codec;
 use std::path::{Path, PathBuf};
@@ -49,6 +49,140 @@ impl Site {
     }
     pub fn alt(&self) -> u32 {
         self.depth() - self.n[self.refb as usize]
+    }
+}
+
+/// Columns: the sites of the block (their number; position steps, reference bases), its cells (number; barcode steps, runs less one),
+/// then cell after cell its runs of sites one after the other (the sites skipped before a run, its sites less one) and at them the
+/// reads of the reference base (as the difference from the cell's site before) and of the three bases after it. Neighbouring sites
+/// lie under the same reads, so a cell's depth hardly changes from one to the next: two fifths of the bytes of columns by site.
+impl Rec for CellSite {
+    const BLOCK: usize = 1 << 16;
+    fn ref_id(&self) -> u32 {
+        self.site.ref_id
+    }
+    fn span(&self) -> (i64, i64) {
+        self.site.span()
+    }
+    fn put_block(v: &[(CellSite, u32)], out: &mut Vec<u8>) {
+        let sites: Vec<&Site> = v.chunk_by(|a, b| a.0.site.pos == b.0.site.pos).map(|s| &s[0].0.site).collect();
+        let mut last = 0u32;
+        put_varint(out, sites.len() as u64);
+        put_long(out, &sites.iter().map(|s| (s.pos - std::mem::replace(&mut last, s.pos)) as u64).collect::<Vec<_>>());
+        put_long(out, &sites.iter().map(|s| s.refb as u64).collect::<Vec<_>>());
+        // (barcode, site, record), cell after cell
+        let mut k = 0u32;
+        let mut by: Vec<(u32, u32, u32)> = (0..v.len()).map(|i| {
+            k += (i > 0 && v[i].0.site.pos != v[i - 1].0.site.pos) as u32;
+            (v[i].0.bc, k, i as u32)
+        }).collect();
+        by.sort_unstable();
+        let (mut cells, mut runs, mut skip, mut len, mut depth, mut last) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::with_capacity(v.len()), 0u32);
+        for c in by.chunk_by(|a, b| a.0 == b.0) {
+            cells.push((c[0].0 - std::mem::replace(&mut last, c[0].0)) as u64);
+            let (at, mut next, mut before) = (skip.len(), 0u32, 0i64);
+            for r in c.chunk_by(|a, b| a.1 + 1 == b.1) {
+                skip.push((r[0].1 - next) as u64);
+                len.push(r.len() as u64 - 1);
+                next = r[0].1 + r.len() as u32;
+            }
+            runs.push((skip.len() - at) as u64 - 1);
+            for x in c {
+                let s = &v[x.2 as usize].0.site;
+                let n = s.n[s.refb as usize] as i64;
+                let d = n - std::mem::replace(&mut before, n);
+                depth.push(((d << 1) ^ (d >> 63)) as u64);
+            }
+        }
+        put_varint(out, cells.len() as u64);
+        [cells, runs, skip, len, depth].iter().for_each(|c| put_long(out, c));
+        for k in 1..4 {
+            put_long(out, &by.iter().map(|x| &v[x.2 as usize].0.site).map(|s| s.n[(s.refb as usize + k) % 4] as u64).collect::<Vec<_>>());
+        }
+    }
+    fn get_block(z: &[u8], n: usize, ref_id: u32, out: &mut Vec<(CellSite, u32)>) -> Result<()> {
+        let mut r = Cur::new(z);
+        let ns = r.varint()? as usize;
+        if ns > n {
+            bail!("sjc alleles by cell: bad number of sites");
+        }
+        let (step, refb) = (get_long(&mut r, ns)?, get_long(&mut r, ns)?);
+        let nc = r.varint()? as usize;
+        if nc > n || refb.iter().any(|&x| x > 3) {
+            bail!("sjc alleles by cell: bad sites or cells");
+        }
+        let sum = |v: &[u64], a: usize| v.iter().try_fold(a as u64, |a, &x| a.checked_add(x)).filter(|&x| x <= n as u64).map(|x| x as usize);
+        let (cells, runs) = (get_long(&mut r, nc)?, get_long(&mut r, nc)?);
+        let Some(nr) = sum(&runs, nc) else { bail!("sjc alleles by cell: bad runs") };
+        let (skip, len) = (get_long(&mut r, nr)?, get_long(&mut r, nr)?);
+        if sum(&len, nr) != Some(n) {
+            bail!("sjc alleles by cell: bad runs");
+        }
+        let c = [get_long(&mut r, n)?, get_long(&mut r, n)?, get_long(&mut r, n)?, get_long(&mut r, n)?];
+        if !r.done() {
+            bail!("sjc alleles by cell: bad block");
+        }
+        // the runs as (cell, first site, sites); where the records of each site go
+        let mut at = vec![0usize; ns + 1];
+        let mut span: Vec<(u32, usize, usize)> = Vec::with_capacity(nr);
+        let (mut bc, mut k) = (0u32, 0);
+        for (b, m) in cells.iter().zip(&runs) {
+            bc = bc.wrapping_add(*b as u32);
+            let mut s = 0usize;
+            for _ in 0..=*m {
+                s = s.saturating_add(skip[k] as usize);
+                let e = s.saturating_add(len[k] as usize + 1);
+                if e > ns {
+                    bail!("sjc alleles by cell: a run past the sites");
+                }
+                at[s + 1..=e].iter_mut().for_each(|x| *x += 1);
+                span.push((bc, s, e));
+                s = e;
+                k += 1;
+            }
+        }
+        for s in 0..ns {
+            at[s + 1] += at[s];
+        }
+        let mut pos = 0u32;
+        let sites: Vec<Site> = step.iter().zip(&refb).map(|(d, b)| {
+            pos = pos.wrapping_add(*d as u32);
+            Site { ref_id, pos, refb: *b as u8, n: [0; 4] }
+        }).collect();
+        let from = out.len();
+        out.resize(from + n, (CellSite { site: Site { ref_id, pos: 0, refb: 0, n: [0; 4] }, bc: 0 }, 0));
+        let out = &mut out[from..];
+        let (mut i, mut depth, mut of) = (0, 0i64, u32::MAX);
+        for (bc, s, e) in span {
+            if bc != of {
+                (depth, of) = (0, bc);
+            }
+            for s in s..e {
+                depth = depth.wrapping_add((c[0][i] >> 1) as i64 ^ -((c[0][i] & 1) as i64));
+                let mut x = sites[s];
+                x.n[x.refb as usize] = depth as u32;
+                (1..4).for_each(|k| x.n[(x.refb as usize + k) % 4] = c[k][i] as u32);
+                out[at[s]] = (CellSite { site: x, bc }, x.depth());
+                at[s] += 1;
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Canon for CellSite {
+    fn canon(&self, o: &Self) -> std::cmp::Ordering {
+        (self.site.ref_id, self.site.pos, self.bc).cmp(&(o.site.ref_id, o.site.pos, o.bc))
+    }
+    fn lead(&self) -> (u32, u32) {
+        (self.site.ref_id, self.site.pos)
+    }
+    fn same_pattern(&self, o: &Self) -> bool {
+        self.lead() == o.lead()
+    }
+    fn bc_mut(&mut self) -> &mut u32 {
+        &mut self.bc
     }
 }
 

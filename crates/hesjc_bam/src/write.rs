@@ -1,6 +1,7 @@
 //! Writing a coordinate-sorted BAM file and its index (`.bai`) in one go. The records come in pieces (`Raw`), encoded and compressed
 //! apart (`Raw::pack`) on any thread, and joined in order (`BamOut::add`): a piece starts a BGZF block of its own, so what the index
 //! needs of it are offsets inside the piece until its place in the file is known.
+use crate::record::{flag, Record};
 use anyhow::{Context, Result};
 use he_zip::{bgzf_block, Level, BGZF_BLOCK, BGZF_END};
 use std::collections::{BTreeMap, HashMap};
@@ -22,11 +23,47 @@ pub struct Core {
     pub tlen: i32,
 }
 
-/// Records of one reference in the order of the file, not compressed yet
+/// Records in the order of the file, not compressed yet
 #[derive(Default)]
 pub struct Raw {
     b: Vec<u8>,
-    marks: Marks,
+    marks: Stretch,
+}
+
+/// What the index needs of a run of records, by reference in order; records without one come last
+#[derive(Default)]
+pub(crate) struct Stretch {
+    pub(crate) refs: Vec<(i32, Marks)>,
+    pub(crate) no_place: u64,
+}
+
+impl Stretch {
+    fn of(&mut self, id: i32) -> &mut Marks {
+        if self.refs.last().is_none_or(|x| x.0 != id) {
+            self.refs.push((id, Marks::default()));
+        }
+        &mut self.refs.last_mut().unwrap().1
+    }
+    /// The record in bytes `from..to` of the run.
+    pub(crate) fn see(&mut self, rec: Record<'_>, from: u64, to: u64) {
+        if rec.ref_id() < 0 {
+            self.no_place += 1;
+            return;
+        }
+        let m = self.of(rec.ref_id());
+        let s = rec.pos().max(0);
+        let e = if rec.flag() & flag::UNMAPPED == 0 {
+            m.n += 1;
+            s + rec.ref_len().max(1) as i32
+        } else {
+            m.unmapped += 1;
+            s + 1
+        };
+        m.see(bin(s, e), s, e, from, to);
+    }
+    fn records(&self) -> u64 {
+        self.no_place + self.refs.iter().map(|x| x.1.n + x.1.unmapped).sum::<u64>()
+    }
 }
 
 /// What the index needs of a run of records of one reference, in bytes from the start of the run
@@ -75,7 +112,13 @@ pub struct Piece {
     blocks: Vec<u32>,
     /// its bytes before the compression
     size: u64,
-    marks: Marks,
+    marks: Stretch,
+}
+
+impl Piece {
+    pub fn records(&self) -> u64 {
+        self.marks.records()
+    }
 }
 
 /// The bin of [s, e) (SAM specification, 5.3)
@@ -85,6 +128,15 @@ pub(crate) fn bin(s: i32, e: i32) -> u32 {
 }
 
 impl Raw {
+    pub fn with_capacity(bytes: usize) -> Raw {
+        Raw { b: Vec::with_capacity(bytes), ..Default::default() }
+    }
+    /// A record as another file has it, its length field included.
+    pub fn copy(&mut self, rec: &[u8]) {
+        let from = self.b.len() as u64;
+        self.b.extend_from_slice(rec);
+        self.marks.see(Record(&rec[4..]), from, self.b.len() as u64);
+    }
     pub fn len(&self) -> usize {
         self.b.len()
     }
@@ -110,13 +162,17 @@ impl Raw {
         b.push(0);
         b.extend_from_slice(tail);
         let to = b.len() as u64;
-        self.marks.n += 1;
-        self.marks.see(bin, c.pos, c.end, from, to);
+        let m = self.marks.of(c.ref_id);
+        m.n += 1;
+        m.see(bin, c.pos, c.end, from, to);
     }
     pub fn pack(self) -> Piece {
+        self.pack_at(Level::Fast)
+    }
+    pub fn pack_at(self, level: Level) -> Piece {
         let (mut z, mut blocks) = (Vec::with_capacity(self.b.len() / 4), vec![0]);
         for p in self.b.chunks(BGZF_BLOCK) {
-            bgzf_block(p, Level::Fast, &mut z);
+            bgzf_block(p, level, &mut z);
             blocks.push(z.len() as u32);
         }
         Piece { z, blocks, size: self.b.len() as u64, marks: self.marks }
@@ -166,7 +222,7 @@ enum To {
     /// the file, under a temporary name until it is complete
     File(BufWriter<File>, PathBuf),
     /// a pipe: no index, which needs a file to point into
-    Stream(Box<dyn Write>),
+    Stream(Box<dyn Write + Send>),
 }
 
 impl To {
@@ -183,6 +239,8 @@ pub struct BamOut {
     to: To,
     off: u64,
     refs: Vec<RefIndex>,
+    /// records without a reference
+    no_place: u64,
     /// a `.bai` cannot address a reference longer than 512 Mb
     indexed: bool,
 }
@@ -201,7 +259,7 @@ impl BamOut {
         Self::begin(To::File(w, path.into()), text, refs)
     }
     /// As `create`, the bytes going to `w` in order.
-    pub fn stream(w: Box<dyn Write>, text: &str, refs: &[(String, u32)]) -> Result<BamOut> {
+    pub fn stream(w: Box<dyn Write + Send>, text: &str, refs: &[(String, u32)]) -> Result<BamOut> {
         Self::begin(To::Stream(w), text, refs)
     }
     fn begin(mut to: To, text: &str, refs: &[(String, u32)]) -> Result<BamOut> {
@@ -219,11 +277,11 @@ impl BamOut {
         h.chunks(BGZF_BLOCK).for_each(|p| bgzf_block(p, Level::Default, &mut z));
         to.put(&z)?;
         let indexed = matches!(to, To::File(..)) && refs.iter().all(|r| r.1 <= 1 << 29);
-        Ok(BamOut { to, off: z.len() as u64, refs: refs.iter().map(|_| RefIndex::default()).collect(), indexed })
+        Ok(BamOut { to, off: z.len() as u64, refs: refs.iter().map(|_| RefIndex::default()).collect(), no_place: 0, indexed })
     }
-    /// The next piece, of reference `r`.
-    pub fn add(&mut self, r: usize, p: &Piece) -> Result<()> {
-        if p.marks.n == 0 {
+    /// The next piece.
+    pub fn add(&mut self, p: &Piece) -> Result<()> {
+        if p.size == 0 {
             return Ok(());
         }
         self.to.put(&p.z)?;
@@ -232,7 +290,10 @@ impl BamOut {
         }
         // a virtual offset: the block in the file and the byte inside it; the end of the piece is the start of the next block
         let at = |x: u64| if x == p.size { (self.off + p.z.len() as u64) << 16 } else { (self.off + p.blocks[(x / BGZF_BLOCK as u64) as usize] as u64) << 16 | x % BGZF_BLOCK as u64 };
-        self.refs[r].add(&p.marks, at);
+        for (id, m) in &p.marks.refs {
+            self.refs.get_mut(*id as usize).context("a record names a reference that the header does not have")?.add(m, at);
+        }
+        self.no_place += p.marks.no_place;
         self.off += p.z.len() as u64;
         Ok(())
     }
@@ -254,7 +315,7 @@ impl BamOut {
         }
         std::fs::rename(beside(&path, ".tmp"), &path)?;
         if self.indexed {
-            std::fs::write(&bai, index(&self.refs, 0)).with_context(|| bai.display().to_string())?;
+            std::fs::write(&bai, index(&self.refs, self.no_place)).with_context(|| bai.display().to_string())?;
         }
         Ok(self.indexed)
     }

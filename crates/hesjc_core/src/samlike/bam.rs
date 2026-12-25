@@ -130,19 +130,25 @@ fn blocks_of(k: &SpKey) -> Vec<(u32, u32)> {
 fn alleles(s: &Sjc, r: u32, p: &mut Plan) {
     let Some(links) = &s.links else { return };
     let mut ids: AHashMap<LKey, u32> = AHashMap::new();
-    for (l, n) in links.iter_ref(r) {
+    for (mut l, n) in links.iter_ref(r) {
+        // the rows do not tell the cells apart: the links of a pattern's cells, one after the other, as one
+        l.key.bc = 0;
         let id = *ids.entry(l.key).or_insert_with(|| {
             p.alts.push(Alts::default());
             p.alts.len() as u32 - 1
         });
-        p.alts[id as usize].v.push((l.pos, l.base, n));
+        let v = &mut p.alts[id as usize].v;
+        match v.last_mut() {
+            Some(x) if (x.0, x.1) == (l.pos, l.base) => x.2 += n,
+            _ => v.push((l.pos, l.base, n)),
+        }
     }
     if ids.is_empty() {
         return;
     }
     for i in 0..p.rows.len() {
         let x = &p.rows[i];
-        let key = LKey { ori: x.ori, xs: x.xs, flags: x.flags & !(flags::MERGED | flags::INCONS), pair: x.pair, qual: x.qual, clip: x.clip, blocks: p.of(x).to_vec() };
+        let key = LKey { ori: x.ori, xs: x.xs, flags: x.flags & !(flags::MERGED | flags::INCONS), pair: x.pair, qual: x.qual, clip: x.clip, blocks: p.of(x).to_vec(), bc: 0 };
         if let Some(&id) = ids.get(&key) {
             let a = &mut p.alts[id as usize];
             let x = &mut p.rows[i];
@@ -523,7 +529,7 @@ pub fn write(s: &Sjc, genome: Option<&Path>, reg: Option<&RefRegions>, path: Opt
             done = Done { reads: done.reads + d.reads, paired: done.paired + d.paired, alone: done.alone + d.alone, indexed: false };
             for some in pieces(&p).chunks(4 * he_par::width()) {
                 for x in he_par::map(some, |v| piece(&p, v, r, &s.refs[r as usize].0, s.paired, fa.as_ref())) {
-                    out.add(r as usize, &x?)?;
+                    out.add(&x?)?;
                 }
             }
         }
@@ -574,7 +580,7 @@ mod tests {
         }
         let first = d.join("a.bam");
         let mut out = BamOut::create(&first, "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:1\tLN:1000000\n", &refs).unwrap();
-        out.add(0, &raw.pack()).unwrap();
+        out.add(&raw.pack()).unwrap();
         out.finish().unwrap();
         let o = ScanOpts { pairs: true, ..Default::default() };
         let one = bam__sjc(&first, "a", &o).unwrap();

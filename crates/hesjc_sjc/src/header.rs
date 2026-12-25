@@ -100,7 +100,12 @@ impl Sjc {
         put_varint(&mut h, self.pair_info as u64 | (self.bc.is_some() as u64) << 1 | (self.indel_info as u64) << 2 | (self.qual_info as u64) << 3 | (self.bc.is_some() as u64) << 4 | (self.long as u64) << 5);
         // build that wrote the file and the oldest build that can read it (see build_info)
         put_varint(&mut h, hesjc_util::build_info::build() as u64);
-        put_varint(&mut h, if self.bc.is_some() { hesjc_util::build_info::SSJC_FORMAT_BUILD } else { hesjc_util::build_info::SJC_FORMAT_BUILD } as u64);
+        use hesjc_util::build_info::{SJC_FORMAT_BUILD, SSJC_ALLELE_BUILD, SSJC_FORMAT_BUILD};
+        put_varint(&mut h, match (&self.bc, &self.alleles) {
+            (Some(_), Some(_)) => SSJC_ALLELE_BUILD,
+            (Some(_), None) => SSJC_FORMAT_BUILD,
+            _ => SJC_FORMAT_BUILD,
+        } as u64);
         if let Some(m) = &self.bc {
             m.put(&mut h);
         }

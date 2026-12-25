@@ -32,6 +32,9 @@ pub fn quickcheck(path: &Path) -> Result<()> {
         // several bases and patterns at one position
         table("allele links", t, n, |a, b| a.pos.cmp(&b.pos).then(Ordering::Less))?;
     }
+    if let Some(t) = &s.cell_alleles {
+        table("alleles by cell", t, n, canon)?;
+    }
     if let Some(m) = &s.bc {
         table("barcodes", &m.barcodes.tab, 1, Ord::cmp)?;
     }

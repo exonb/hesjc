@@ -18,7 +18,7 @@ const fn e(name: &'static str, flat: &'static str, line: &'static str, examples:
 /// Families without a command of their own: `hesjc sam` lists its members
 const FAMILIES: &[(&str, &str)] = &[
     ("plot", "sashimi plots, of samples or of groups of cells; the data of long-read plots"),
-    ("sam", "flagstat, idxstats, coverage, depth, view, merge, quickcheck, index"),
+    ("sam", "flagstat, idxstats, coverage, depth, view, merge, quickcheck, sort, index"),
     ("anno", "tables, loci, reading frame and NMD, poison exons, new transcripts"),
     ("cells", "clusters, cell types, pages and differential expression of single cells"),
     ("file", "what a file holds, its metadata, library type, upgrade"),
@@ -103,6 +103,7 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
         e("sam depth", "depth", "depth at every base, a column per sample", "hesjc sam depth sjc/*.sjc -r chr1:4000000-4001000 -a"),
         e("sam view", "view", "the read patterns as BED12, or their number (-c)", "hesjc sam view sjc/a.sjc -r chr1:1-9000000\nhesjc sam view -c --unique --min-introns 1 sjc/*.sjc"),
         e("sam merge", "merge", "the lanes of one sample as one file", "hesjc sam merge lane1.sjc lane2.sjc -o sample.sjc"),
+        e("sam sort", "sort", "a BAM file sorted by coordinate, with its index", "hesjc sam sort a.bam -o a.sorted.bam\nhesjc sam sort a.bam -o a.sorted.bam --mem 32G --tmp scratch"),
         e("sam index", "index", "the index (.bai) of BAM files", "hesjc sam index a.bam b.bam"),
         e("sam quickcheck", "quickcheck", "are the files complete and readable", "hesjc sam quickcheck sjc/*.sjc"),
     ]),
@@ -254,6 +255,11 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
 
+    /// The commands are built in one frame, which without optimization is about as large as the stack of a test
+    fn roomy(f: fn()) {
+        std::thread::Builder::new().stack_size(16 << 20).spawn(f).unwrap().join().unwrap();
+    }
+
     fn cmd() -> Command {
         dress(crate::args::Cli::command())
     }
@@ -276,6 +282,15 @@ mod tests {
 
     #[test]
     fn every_command_and_option_is_explained() {
+        roomy(explained);
+    }
+
+    #[test]
+    fn examples_are_valid_commands() {
+        roomy(examples);
+    }
+
+    fn explained() {
         let listed: Vec<&str> = entries().map(|x| x.flat).collect();
         let mut bad = Vec::new();
         for s in cmd().get_subcommands().filter(|s| !s.is_hide_set() && s.get_name() != "help") {
@@ -287,8 +302,7 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
-    #[test]
-    fn examples_are_valid_commands() {
+    fn examples() {
         let help = entries().flat_map(|x| x.examples.lines()).chain(START.lines().map(|l| l.split("   ").next().unwrap_or(l).trim_start()).filter(|l| !l.is_empty()));
         let fenced = DOCS.iter().flat_map(|d| d.2.split("```").skip(1).step_by(2)).flat_map(|b| b.lines());
         let mut bad = Vec::new();

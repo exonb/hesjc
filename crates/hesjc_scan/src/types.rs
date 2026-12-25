@@ -2,7 +2,7 @@
 //! waiting for their mate, the count maps of a batch), what they hand the assembler and of the allele counting. The other
 //! modules are functions over these and the tables of `hesjc_sjc`.
 use he_hash::{AHashMap, AHashSet};
-use hesjc_sjc::{AlleleSpec, BcIds, BcList, ExKey, Indel, LKey, Link, ScanStats, Site, SpKey, Tab, TabBuilder};
+use hesjc_sjc::{AlleleSpec, BcIds, BcList, CellSite, ExKey, Indel, LKey, Link, ScanStats, Site, SpKey, Tab, TabBuilder};
 use he_par::{Group, Ordered};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -11,8 +11,13 @@ use std::sync::{Arc, Mutex};
 /// positions of an allele counting page
 pub const PAGE: usize = 1024;
 
-/// what the allele counting of a scan gives: the allele table with its rules, the links
-pub type AlleleOut = ((AlleleSpec, hesjc_sjc::Tab<Site>), Option<hesjc_sjc::Tab<Link>>);
+/// what the allele counting of a scan gives: the allele table with its rules, the links, the counts by cell
+pub type AlleleOut = ((AlleleSpec, Tab<Site>), Option<Tab<Link>>, Option<Tab<CellSite>>);
+
+/// Counts of the cells in a page, sparse: (`barcode << 16 | offset in the page << 3 | kind`, count). Kind 0: the depth in reference
+/// bases changes here by the count (a run of them is +1 at its start, -1 after its end, so a read is a few entries, not one a
+/// base); 1 + b: reads with base b, not that of the reference.
+pub type CellCounts = Vec<(u64, i32)>;
 
 /// the allele counts of `PAGE` positions
 pub type Page = Box<[[u32; 4]; PAGE]>;
@@ -42,9 +47,10 @@ pub struct Genome {
 /// What a worker counted in one batch.
 pub struct BatchCounts {
     pub seq: u64,
-    /// (reference, position) of the first counted read of the batch
+    /// where the batch starts (as `Part::bound`)
     pub first: Option<(u32, u32)>,
     pub pages: Vec<(u64, Page)>,
+    pub cells: Vec<(u64, CellCounts)>,
     pub bases: u64,
     pub mismatches: u64,
     /// allele links of the batch: (reference, position, base, index into `lkeys`)
@@ -58,7 +64,8 @@ pub struct AlLocal {
     /// pages of the batch and their place in `pv`
     pub pages: AHashMap<u64, usize>,
     pub pv: Vec<(u64, Page)>,
-    pub first: Option<(u32, u32)>,
+    /// a barcode scan: the counts by cell too
+    pub cells: Option<CellObs>,
     pub bases: u64,
     pub mismatches: u64,
     pub links: Vec<(u32, u32, u8, u32)>,
@@ -66,19 +73,55 @@ pub struct AlLocal {
     pub obs: Vec<(u32, u8)>,
 }
 
-/// Adds the batches in file order and keeps the sites of the closed pages.
+/// The bases of a batch by cell: (page, entry of `CellCounts`), and the read being counted: its reference and barcode, the run of
+/// reference bases it is in.
+#[derive(Default)]
+pub struct CellObs {
+    pub v: Vec<(u64, (u64, i32))>,
+    pub ref_id: u32,
+    pub bc: u32,
+    pub run: (u32, u32),
+}
+
+/// A page that may still get reads: its counts (none: only links so far), the links on it (position, base, key), the counts by cell
+/// (`packed` of them summed).
+#[derive(Default)]
+pub struct OpenPage {
+    pub n: Option<Page>,
+    pub links: Vec<(u32, u8, Arc<LKey>)>,
+    pub cells: CellCounts,
+    pub packed: usize,
+}
+
+/// The rows of closed pages, in table order.
+#[derive(Default)]
+pub struct AlRows {
+    pub sites: Vec<(Site, u32)>,
+    pub links: Vec<(Link, u32)>,
+    pub cells: Vec<(CellSite, u32)>,
+}
+
+/// The allele tables being built. `held`: rows not added yet; what closes at once seldom fills a block, so they are gathered until
+/// several blocks can be encoded side by side.
+#[derive(Default)]
+pub struct AlTabs {
+    pub held: AlRows,
+    pub sites: TabBuilder<Site>,
+    pub links: TabBuilder<Link>,
+    pub cells: TabBuilder<CellSite>,
+}
+
+/// Adds the batches in file order; the pages they have passed go to tasks, whose rows are added to the tables in their order.
 pub struct Merger {
     pub g: Arc<Genome>,
-    pub open: BTreeMap<u64, Page>,
-    pub last_first: Option<(u32, u32)>,
-    pub sites: Vec<(Site, u32)>,
+    pub group: Group,
+    pub tabs: Ordered<AlTabs, AlRows>,
+    pub open: BTreeMap<u64, OpenPage>,
+    pub last: (u32, u32),
+    /// closings so far
+    pub n: u64,
     pub bases: u64,
     pub mismatches: u64,
-    /// links waiting for their page to close: (position, base, key)
-    pub lopen: BTreeMap<u64, Vec<(u32, u8, Arc<LKey>)>>,
-    /// sites of the pages closed by the current `close_below`
-    pub closed: AHashSet<u64>,
-    pub links: Vec<(Link, u32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -95,8 +138,7 @@ pub struct ScanOpts {
     pub batch_bytes: usize,
     /// single-cell / spatial: keep the barcode of every read (`.ssjc`); None = bulk
     pub bc: Option<BcOpts>,
-    /// with `bc`: the barcodes to keep; the others count as no barcode. Known ids: the tables are written as the scan goes, not
-    /// held to its end
+    /// with `bc`: the barcodes to keep; the others count as no barcode
     pub bc_list: Option<Arc<BcList>>,
     /// count the alleles against this reference (`allele.rs`); None = no allele table. Not part of `fp`: the table's own rules are
     /// stored with it (`AlleleSpec::same_rules`)
@@ -193,24 +235,12 @@ pub struct Part {
 /// The six tables of a scan, in `Tables`' order.
 pub type ScanTabs = (Tab<SpKey>, Tab<ExKey>, Tab<SpKey>, Tab<ExKey>, Tab<SpKey>, Tab<ExKey>);
 
-/// The tables being assembled: the final patterns, encoded, and (a barcode scan, whose keys are renumbered at the end) the batches'
-/// counts not settled yet.
-#[derive(Default)]
-pub struct Assembly {
-    pub held: Vec<Arc<Counts>>,
-    pub sp: TabBuilder<SpKey>,
-    pub ex: TabBuilder<ExKey>,
-    pub fsp: TabBuilder<SpKey>,
-    pub fex: TabBuilder<ExKey>,
-    pub fpr: TabBuilder<SpKey>,
-    pub fpx: TabBuilder<ExKey>,
-}
-
 /// The working state of a batch (`Work::Run` of the scan; kept for the next batch, its maps keep their room).
 #[derive(Default)]
 pub struct Local {
     /// (reference, position) of the batch's first record
     pub first: Option<(i32, i32)>,
+    pub span: hesjc_bam::order::Span,
     pub stats: ScanStats,
     pub t: Tables,
     pub cig: Vec<(u8, u32)>,
@@ -268,8 +298,6 @@ pub struct Assembler {
     /// the first start the pairers held after the previous batch; the bound settled so far
     pub held: Option<(u32, u32)>,
     pub done: Option<(u32, u32)>,
-    /// a barcode scan: nothing settled before its ids are final
-    pub hold: bool,
     pub npair: usize,
     pub group: Group,
     pub appenders: Appenders,
@@ -289,20 +317,15 @@ pub struct Appenders {
     pub fpx: TabStage<ExKey>,
 }
 
-/// The allele counts of the batches, added in file order.
-pub struct AlMerge {
-    pub m: Option<Merger>,
-    pub err: Option<anyhow::Error>,
-}
-
 pub type PairStage = Ordered<Pairer, Loose>;
 pub type AsmStage = Ordered<Assembler, Part>;
-pub type AlStage = Ordered<AlMerge, BatchCounts>;
+pub type AlStage = Ordered<Merger, BatchCounts>;
 
 /// What a batch hands on once its records are worked (`Work::Out` of the scan): where it starts (as `Part::bound`), its counts,
 /// its loose mates for each pairer (`Loose::rights`, `Loose::held`), its allele counts, its tallies.
 pub struct BatchOut {
     pub bound: Option<(u32, u32)>,
+    pub span: hesjc_bam::order::Span,
     pub counts: Counts,
     pub loose: Vec<(Vec<(MateKey, Frag)>, Vec<(MateKey, Frag)>, Vec<(MolKey, Frag)>)>,
     pub al: Option<BatchCounts>,
@@ -322,6 +345,8 @@ pub struct ScanCtx {
     pub locals: Mutex<Vec<Local>>,
     /// the tallies of the batches committed: records and outcomes, UMI duplicates, reads without a barcode, off the list
     pub totals: Mutex<(ScanStats, u64, u64, u64)>,
+    /// the places of every batch, by its number: the file must be sorted
+    pub spans: Mutex<Vec<(u64, hesjc_bam::order::Span)>>,
     pub pairers: Vec<PairStage>,
     pub asm: AsmStage,
     pub alleles: Option<AlStage>,
