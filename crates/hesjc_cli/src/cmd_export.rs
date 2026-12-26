@@ -217,7 +217,11 @@ pub fn export_cmd(a: &ExportArgs) -> Result<()> {
         }
         What::Dexseq => {
             let db = need()?;
-            let (bins, count) = dexseq::prep(db, &sjcs, &dexseq::EvParams { lib })?;
+            let un = dexseq::unpaired(&sjcs);
+            if !un.is_empty() {
+                eprintln!("note: {} of {} samples were scanned without --pairs: their mates that do not overlap count one by one, so the counts differ slightly from DEXSeq's (add the pairs: `hesjc scan pairs`)", un.len(), sjcs.len());
+            }
+            let (bins, count) = dexseq::prep(db, &sjcs, &dexseq::EvParams { lib });
             dexseq::export(&to, dir, db, &bins, &count, &names)?;
         }
         What::Eventpointer => {

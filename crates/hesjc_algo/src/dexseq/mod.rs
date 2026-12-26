@@ -10,9 +10,7 @@ pub use output::export;
 
 use crate::indexer::jcdb::JcDb;
 use crate::indexer::sjc::{LibType, Sjc};
-use anyhow::Result;
 
-/// The only choice of the counting is the library type.
 #[derive(Clone, Debug)]
 pub struct EvParams {
     pub lib: LibType,
@@ -24,11 +22,15 @@ impl Default for EvParams {
     }
 }
 
-/// The bins of the annotation and the fragments of every sample. DEXSeq counts read pairs: every sample needs its pair section.
-pub fn prep(db: &JcDb, sjcs: &[&Sjc], p: &EvParams) -> Result<(Bins, DxCount)> {
-    let unpaired: Vec<&str> = sjcs.iter().filter(|s| !s.has_pairs()).map(|s| s.sample.as_str()).collect();
-    anyhow::ensure!(unpaired.is_empty(), "DEXSeq counts read pairs, the scans of {} have no pair section: rescan with `hesjc scan --pairs` (or add it: `hesjc scan pairs`)", unpaired.join(", "));
+/// The paired-end samples whose scan has no pair section (`hesjc scan --pairs`, or added by `hesjc scan pairs`): their mates that do
+/// not overlap count one by one, where DEXSeq counts the pair once.
+pub fn unpaired<'a>(sjcs: &[&'a Sjc]) -> Vec<&'a str> {
+    sjcs.iter().filter(|s| s.paired && !s.has_pairs()).map(|s| s.sample.as_str()).collect()
+}
+
+/// The bins of the annotation and the fragments of every sample (read pairs, as far as the scans hold them: `unpaired`).
+pub fn prep(db: &JcDb, sjcs: &[&Sjc], p: &EvParams) -> (Bins, DxCount) {
     let bins = jcdb__bins(db, matches!(p.lib, LibType::Unstranded));
     let count = sjcs__dxcount(db, sjcs, &bins, p.lib);
-    Ok((bins, count))
+    (bins, count)
 }
