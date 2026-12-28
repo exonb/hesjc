@@ -1,0 +1,79 @@
+# hesjc align
+
+Reads to `.sjc` without a BAM file. `hesjc align` aligns paired (or single-end) RNA-seq reads to a genome with annotated genes and
+scans its alignments into a `.sjc` as they leave the sort, in the same process. The `.sjc` is the one a scan of the
+coordinate-sorted BAM of those alignments would give, table for table. The reads can be raw: poly(G) tails and adapters are cut in
+memory as fastp does. An unaligned SRA run (`.sra`) is read directly, without the NCBI tools.
+
+The aligner explains every read by the annotated loci (exons, introns) and the genome, and finds microexons inside introns. Its
+design is in `docs/align-design.md` of the source.
+
+## Index, once per genome and annotation
+
+```bash
+hesjc align index --fasta genome.fa -o idx       # 2-bit genome and the minimizer of every 32-mer (mouse: 2.9 GB, 1.5 min, 8 GB to build)
+hesjc align motif --index idx                    # splice-motif tables
+hesjc align annot --gtf genes.gtf -o idx         # genes.tsv, introns.tsv, transcripts.tsv
+```
+
+The contig names of the FASTA and the GTF must agree. A new GTF needs only `align annot` again; `--annot DIR` takes the tables from
+another folder.
+
+## Align
+
+```bash
+hesjc align --index idx --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a           # sjc/a.sjc, sjc/a.ReadsPerGene.out.tab, ...
+hesjc align --index idx --sra SRR30424934.sra -o sjc/SRR30424934           # an SRA run: pairs or single reads by its layout
+hesjc align --index idx --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a --set snp_fasta=genome.fa --set snp_links=true   # with alleles
+hesjc align --index idx --r1 a_1.fq.gz --r2 a_2.fq.gz -o out/a --bam coord          # also a BAM
+```
+
+The sample is the file name of the prefix. Options of the `.sjc` are those of `scan`: `--pairs` keeps the mate pairs that do not
+overlap, `--set key=value` any scan setting (`hesjc docs params`). `--no-sjc` writes none; then `--bam` must say which BAM to write.
+
+| option | |
+|---|---|
+| `--bam none\|coord\|unsorted` | no BAM (default), a coordinate-sorted one, or one in read order |
+| `--sort-mem GiB` | memory for sorting before sorted runs go to disk (4; 1 with `--low-mem`) |
+| `--no-trim` | reads are mapped as they are |
+| `--unpaired` | keep mates without a proper partner as single alignments (default: such pairs are unmapped, as STAR) |
+| `--max-multi N` | pairs aligned to more loci are unmapped (10) |
+| `--no-tol`, `--no-indel`, `--no-loose` | exact matches only; no indels in the tolerant tier; no loose tier |
+| `--var FILE` | known variants accepted as matches |
+| `--low-mem` | motif tables inside genes only, result memo 2 GiB, sort 1 GiB: same output, slower |
+| `--mmap` | runs at the same time share one copy of the index |
+| `--cache FILE` | results of distinct sequences shared by runs |
+| `--max-pairs N` | the first N pairs only |
+
+Memory: the index (3 GB), the motif tables (8.5 GB), the memo of results and the sort, which grow with the depth.
+
+## Outputs (`-o PREFIX`)
+
+| file | |
+|---|---|
+| `PREFIX.sjc` | the read tables; its fingerprint is that of the reads, index, annotation and options |
+| `PREFIX.ReadsPerGene.out.tab` | gene counts in STAR's format (unstranded, read 1 sense, read 1 antisense) |
+| `PREFIX.me.tsv` | microexons inside introns, by evidence |
+| `PREFIX.summary.tsv` | totals, classes, time per stage, the self-check |
+| `PREFIX.trim.csv`, `PREFIX.insert.csv` | what trimming cut and why, the learnt adapters; fragment lengths from mate overlap |
+| `PREFIX.bam` | with `--bam`: STAR-compatible tags and the aligner's own |
+
+Every alignment is checked base by base against the genome; `check_violations` in the summary must be 0, else the run fails.
+`hesjc align merge -o me.tsv sjc/*.me.tsv` makes one microexon table of many runs.
+
+## Trimmed FASTQ for other programs
+
+```bash
+hesjc fq --r1 a_1.fq.gz --r2 a_2.fq.gz --o1 t_1.fq.gz --o2 t_2.fq.gz          # trimmed and filtered as fastp's defaults
+hesjc fq --sra SRR30424934.sra --o1 t_1.fq.gz --o2 t_2.fq.gz                  # the same from an SRA run
+hesjc fq --sra SRR30424934.sra --o1 r_1.fq.gz --o2 r_2.fq.gz --no-trim --no-filter   # as fasterq-dump --split-files
+```
+
+The trimming is the code `align` runs; `fq` also drops the pairs fastp would (more than 40 % of bases below Q15, more than 5 N,
+shorter than 15). Read names keep their first word.
+
+## SRA runs
+
+Runs are read with the decoder of hetools (`he_sra`): the archive of an unaligned run with its bases, qualities and spot layout.
+Aligned runs (cSRA), SRA Lite (no qualities) and runs with other quality encodings are refused with a message; take the FASTQ of those.
+A run can be fetched from NCBI's open bucket, `https://sra-pub-run-odp.s3.amazonaws.com/sra/RUN/RUN`.

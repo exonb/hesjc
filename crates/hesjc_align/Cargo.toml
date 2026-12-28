@@ -1,0 +1,21 @@
+[package]
+name = "hesjc_align"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "hesjc align: RNA-seq reads (FASTQ or SRA, trimmed in memory) aligned to a genome with annotated loci, straight into .sjc"
+
+[dependencies]
+anyhow.workspace = true
+he_block.workspace = true
+he_hash = { workspace = true, features = ["par"] }
+he_par.workspace = true
+he_yml.workspace = true
+he_zip.workspace = true
+he_sra.workspace = true
+hesjc_scan.workspace = true
+hesjc_util.workspace = true
+hesjc_sjc.workspace = true
+
+[lints]
+workspace = true

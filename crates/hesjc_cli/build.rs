@@ -3,7 +3,7 @@
 use std::path::Path;
 
 fn main() {
-    for p in ["src", "Cargo.toml", "../hesjc_core/src", "../hesjc_r3/src", "../hesjc_bam/src", "../../../hetools/crates/he_yml/src"] {
+    for p in ["src", "Cargo.toml", "../hesjc_core/src", "../hesjc_r3/src", "../hesjc_bam/src", "../hesjc_align/src", "../hesjc_scan/src", "../../../hetools/crates/he_yml/src"] {
         println!("cargo:rerun-if-changed={p}");
     }
     // a release pins one number for every platform it builds: HESJC_BUILD_NO, BUILD_NO is not raised

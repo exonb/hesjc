@@ -1,8 +1,9 @@
-//! `hesjc`: the BAM transcoding tool. Many BAM files -> many `.sjc` read tables (a few scans at a time, each
+//! `hesjc`: reads (FASTQ, SRA: `align`) or BAM files -> `.sjc` read tables (a few scans at a time, each
 //! stored and checked), their upgrades to the current format, metadata and imports (recount3, text counts); the `.jcdb` index
 //! of an annotation, and queries on both. A project file (`hesjc x.yml` = `hesjc scan x.yml`) can
 //! serve other programs too: hesjc reads its inputs and the `hesjc:` section and skips the rest.
 mod args;
+mod cmd_align;
 mod cmd_anno;
 mod cmd_cells;
 mod cmd_evidence;
@@ -89,6 +90,27 @@ fn main() -> Result<()> {
         Cmd::Query(a) => cmd_quant::query_cmd(&a)?,
         Cmd::Export(a) => cmd_export::export_cmd(&a)?,
         Cmd::Sam(c) => cmd_sam::run(c)?,
+        Cmd::Align(c) => cmd_align::run(c)?,
+        Cmd::Allelecmp { a, b, truth, window, out } => hesjc_core::samlike::allelecmp::allelecmp(&a, &b, truth.as_deref(), window, &out)?,
+        Cmd::Bamcmp { sites, a, b, out, threads } => {
+            he_par::init(threads, None);
+            let t = std::fs::read_to_string(&sites)?;
+            let v = t
+                .lines()
+                .skip(1)
+                .filter(|l| !l.trim().is_empty())
+                .map(|l| {
+                    let f: Vec<&str> = l.split(',').collect();
+                    anyhow::ensure!(f.len() >= 4, "{}: chrom,pos,alt,class per line: {l}", sites.display());
+                    Ok(hesjc_bam::Site { chrom: f[0].into(), pos: f[1].parse()?, alt: f[2].as_bytes()[0].to_ascii_uppercase(), class: f[3].into() })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            hesjc_bam::cmp::bamcmp(&v, &a, &b, &out)?
+        }
+        Cmd::Matediff { a, b, out, threads } => {
+            he_par::init(threads, None);
+            hesjc_bam::cmp::matediff(&a, &b, &out)?
+        }
         Cmd::Sql(a) => cmd_sql::sql_cmd(&a)?,
         Cmd::Serve(a) => cmd_sql::serve_cmd(&a)?,
         Cmd::Count(a) => cmd_quant::count_cmd(&a)?,

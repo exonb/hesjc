@@ -90,6 +90,7 @@ impl Sjc {
 
     /// The bytes of the file.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        let multi = self.multi.as_ref().map(|m| crate::multi::encode(m).map(|z| (z, m.len()))).transpose()?;
         Ok(container(&MAGIC, &self.header(), self.table_data_bytes(), |out| {
             let mut e = vec![
                 put_table(table::SPLICE, &self.splice, out, 0),
@@ -113,6 +114,10 @@ impl Sjc {
             }
             if let Some(m) = &self.bc {
                 e.push(put_table(table::BARCODES, &m.barcodes.tab, out, 0));
+            }
+            if let Some((z, n)) = &multi {
+                e.push(entry_of(table::MULTI, &[Blk { off: out.len() as u64, len: z.len(), n: *n, ref_id: 0, lo: 0, hi: 0 }]));
+                out.extend_from_slice(z);
             }
             e
         }))
@@ -162,6 +167,9 @@ impl Sjc {
         if x.blocks(table::CELL_ALLELES).is_some() {
             s.cell_alleles = Some(x.table::<CellSite>(table::CELL_ALLELES, lazy)?);
         }
+        if let Some(b) = x.blocks(table::MULTI).and_then(|b| b.first()) {
+            s.multi = Some(crate::multi::decode(&x.at(b.off, b.len)?)?);
+        }
         Ok(s)
     }
 
@@ -185,6 +193,7 @@ impl Sjc {
         s.fpair_info = x.blocks(table::FPAIR).is_some();
         s.links = x.blocks(table::LINKS).map(|_| Tab::default());
         s.cell_alleles = x.blocks(table::CELL_ALLELES).map(|_| Tab::default());
+        s.multi = x.blocks(table::MULTI).map(|_| Vec::new());
         Some(s)
     }
 
@@ -324,6 +333,9 @@ impl Sjc {
                 100.0 * p.mismatches as f64 / p.bases.max(1) as f64,
                 sites.len()
             ));
+            if let Some(m) = &self.multi {
+                s.push_str(&format!("multi-mapped reads: {} in {} sets of places\n", m.iter().map(|x| x.n as u64).sum::<u64>(), m.len()));
+            }
             if let Some(l) = &self.links {
                 s.push_str(&format!("allele links: {} (pattern x site x base)\n", l.len()));
             }

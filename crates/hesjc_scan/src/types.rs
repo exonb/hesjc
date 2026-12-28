@@ -335,6 +335,8 @@ pub struct Local {
     pub mols: Vec<(MolKey, Frag)>,
     /// allele counts of the current batch
     pub al: Option<AlLocal>,
+    /// the batch's multi-mapped records (`Mode::multi`)
+    pub multi: Vec<MRec>,
     pub n_umi_dup: u64,
     pub n_no_bc: u64,
     pub n_off_list: u64,
@@ -405,6 +407,7 @@ pub struct BatchOut {
     pub counts: Counts,
     pub loose: Vec<(Vec<(MateKey, Frag)>, Vec<(MateKey, Frag)>, Vec<(MolKey, Frag)>)>,
     pub al: Option<BatchCounts>,
+    pub multi: Vec<MRec>,
     pub stats: ScanStats,
     pub n_umi_dup: u64,
     pub n_no_bc: u64,
@@ -426,6 +429,8 @@ pub struct ScanCtx {
     pub pairers: Vec<PairStage>,
     pub asm: AsmStage,
     pub alleles: Option<AlStage>,
+    /// the multi-mapped records of the batches committed (`Mode::multi`)
+    pub multi: Mutex<Vec<MRec>>,
     pub err: Mutex<Option<anyhow::Error>>,
 }
 
@@ -438,7 +443,12 @@ pub struct Mode {
     pub only_pairs: bool,
     /// long reads (`ScanOpts::long`)
     pub long: bool,
+    /// the places of the multi-mapped reads (`Sjc::multi`): bulk short-read scans of the read tables
+    pub multi: bool,
 }
+
+/// A multi-mapped record: (read name hash, reference, place key (the left mate's start), mate 0 / 1, orientation, blocks)
+pub type MRec = (u64, u32, u32, u8, u8, Vec<(u32, u32)>);
 
 #[derive(Default)]
 pub struct Tally {
@@ -468,4 +478,24 @@ pub struct Aln {
     pub mref: i32,
     pub mpos: i32,
     pub nh: u8,
+}
+
+/// A scan under way: its stages, waiting for the records of one coordinate-sorted stream (a BAM, or an aligner's output fed in
+/// memory: `SjcFeed`)
+pub struct Live {
+    pub ctx: Arc<ScanCtx>,
+    pub group: he_par::Group,
+    pub apps: Appenders,
+    pub refs: Vec<(String, u32)>,
+    pub sample: String,
+    /// seconds the reference took (allele scans), the start of the stream
+    pub t_ref: f64,
+    pub t1: std::time::Instant,
+}
+
+/// The `.sjc` of records made in memory: an aligner hands its coordinate-sorted records in order (`push`), and the scan works them
+/// as it would the batches of a BAM; `finish` gives the sample's tables. Same tables as a scan of the BAM of those records.
+pub struct SjcFeed {
+    pub(crate) live: Live,
+    pub(crate) feed: hesjc_bam::Feed<ScanCtx>,
 }

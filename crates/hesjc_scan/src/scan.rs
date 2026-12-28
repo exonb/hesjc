@@ -8,7 +8,7 @@
 //! (their mates flagged MERGED). With `ScanOpts::pairs`, the other clean pairs on one reference go once into the pair section
 //! (`fpair` / `fpair_ex`, the union of both mates' blocks); the other tables stay as without it.
 //! `bam__pairs` makes the pair section alone (`Sjc::append_pairs` adds it to a stored file).
-use crate::types::{AlLocal, AlStage, AsmStage, Assembler, BatchOut, BcOpts, Genome, Local, Loose, Merger, Mode, PairStage, Pairer, Part, ScanCtx, ScanOpts};
+use crate::types::{AlLocal, AlStage, AsmStage, Assembler, BatchOut, BcOpts, Genome, Live, Local, Loose, Merger, Mode, PairStage, Pairer, Part, ScanCtx, ScanOpts, SjcFeed};
 use anyhow::Result;
 use he_par::{Ordered, ORDER};
 use hesjc_bam::{order, Record, StreamOpts, Work};
@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use crate::{pair::*, record::*, tables::*};
 
-pub const SCAN_VERSION: u64 = 4;
+pub const SCAN_VERSION: u64 = 5;
 
 impl Default for BcOpts {
     fn default() -> Self {
@@ -87,7 +87,7 @@ fn bam_meta(path: &Path, text: &str) -> String {
 
 /// Stage function: scan one BAM into an in-memory `Sjc`.
 pub fn bam__sjc(path: &Path, sample: &str, opts: &ScanOpts) -> Result<Sjc> {
-    scan(path, sample, opts, Mode { pairs: opts.records_pairs(), long: opts.long, ..Default::default() })
+    scan(path, sample, opts, Mode { pairs: opts.records_pairs(), long: opts.long, multi: !opts.long && opts.bc.is_none(), ..Default::default() })
 }
 
 /// The pair section of a BAM alone (`fpair` / `fpair_ex` of `Sjc`; its other tables empty, no allele counts): what a scan with
@@ -101,16 +101,48 @@ pub fn bam__pairs(path: &Path, sample: &str, opts: &ScanOpts) -> Result<Sjc> {
 }
 
 fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
-    let pool = he_par::global();
     let header = hesjc_bam::header(path)?;
-    let refs: Vec<(String, u32)> = header.refs.clone();
-    let meta = bam_meta(path, &header.text);
-    let ids: Option<Arc<BcIds>> = opts.bc.as_ref().map(|_| Arc::new(BcIds::new(opts.bc_list.clone())));
     // segments are settled, molecules and allele pages closed as the stream passes them: only a sorted file is read right
     order::check_start(path)?;
+    let l = begin(header.refs.clone(), sample, opts, mode, None)?;
+    hesjc_bam::stream_work(path, &StreamOpts { batch_bytes: opts.batch_bytes.max(1 << 12) }, &l.group, l.ctx.clone())?;
+    end(l, Fp::default().file_content(path).0, bam_meta(path, &header.text), || order::unsorted(path))
+}
+
+impl SjcFeed {
+    /// A scan of the records of an alignment against `refs` (name, length), to be fed by `push`. `genome`: the reference of the allele
+    /// counts, held already (an aligner's), instead of the fasta of `opts.snp`, whose rules it follows (`Genome::of`).
+    pub fn new(refs: Vec<(String, u32)>, sample: &str, opts: &ScanOpts, genome: Option<Genome>) -> Result<SjcFeed> {
+        anyhow::ensure!(opts.bc.is_none() && !opts.long, "a fed scan takes bulk short reads");
+        anyhow::ensure!(genome.is_none() || opts.snp.is_some(), "a reference for the allele counts, but no allele options");
+        let live = begin(refs, sample, opts, Mode { pairs: opts.records_pairs(), multi: true, ..Default::default() }, genome.map(Arc::new))?;
+        let feed = hesjc_bam::Feed::new(&live.group, live.ctx.clone());
+        Ok(SjcFeed { live, feed })
+    }
+
+    /// The next records in coordinate order: whole BAM records, each `[u32 block_size][body]`.
+    pub fn push(&mut self, buf: Vec<u8>) -> Result<()> {
+        self.feed.push(buf)
+    }
+
+    /// The tables. `input`: the fingerprint of what the records came from (it stands where a scan keeps its BAM's: reads, index,
+    /// aligner and its options); `meta`: the metadata (YAML), as a scan keeps the BAM's header.
+    pub fn finish(self, input: u64, meta: String) -> Result<Sjc> {
+        self.feed.end();
+        end(self.live, input, meta, || anyhow::anyhow!("records fed to the scan are not sorted by coordinate"))
+    }
+}
+
+/// The stages of a scan, ready for its records.
+fn begin(refs: Vec<(String, u32)>, sample: &str, opts: &ScanOpts, mode: Mode, held: Option<Arc<Genome>>) -> Result<Live> {
+    let pool = he_par::global();
+    let ids: Option<Arc<BcIds>> = opts.bc.as_ref().map(|_| Arc::new(BcIds::new(opts.bc_list.clone())));
     let t0 = std::time::Instant::now();
     // allele counts: the reference in memory, a stage adding the batches' pages in file order
-    let genome: Option<Arc<Genome>> = opts.snp.as_ref().map(|o| Genome::shared(o, &refs)).transpose()?;
+    let genome: Option<Arc<Genome>> = match held {
+        Some(g) => Some(g),
+        None => opts.snp.as_ref().map(|o| Genome::shared(o, &refs)).transpose()?,
+    };
     let t_ref = t0.elapsed().as_secs_f64();
     let t1 = std::time::Instant::now();
 
@@ -131,17 +163,25 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
     let ctx = Arc::new(ScanCtx {
         opts: opts.clone(),
         mode,
-        ids: ids.clone(),
+        ids,
         genome,
         locals: Mutex::new(Vec::new()),
         totals: Mutex::new(Default::default()),
         spans: Mutex::new(Vec::new()),
         pairers,
-        asm: asm.clone(),
+        asm,
         alleles,
+        multi: Mutex::new(Vec::new()),
         err: Mutex::new(None),
     });
-    hesjc_bam::stream_work(path, &StreamOpts { batch_bytes: opts.batch_bytes.max(1 << 12) }, &group, ctx.clone())?;
+    Ok(Live { ctx, group, apps, refs, sample: sample.to_string(), t_ref, t1 })
+}
+
+/// The stream is over: the last parts of every stage, then the tables.
+fn end(l: Live, input: u64, meta: String, unsorted: impl FnOnce() -> anyhow::Error) -> Result<Sjc> {
+    let Live { ctx, group, apps, refs, sample, t_ref, t1 } = l;
+    let (opts, mode, ids, asm) = (&ctx.opts, ctx.mode, ctx.ids.clone(), &ctx.asm);
+    let sample = sample.as_str();
     group.wait();
     let t_stream = t1.elapsed().as_secs_f64();
     // the end: the pairers' last parts, then the rest of the tables
@@ -162,7 +202,7 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
     let mut spans = std::mem::take(&mut *ctx.spans.lock().unwrap());
     spans.sort_unstable_by_key(|s| s.0);
     if !order::in_order(spans.into_iter().map(|s| s.1)) {
-        return Err(order::unsorted(path));
+        return Err(unsorted());
     }
 
     let (mut stats, n_umi_dup, n_no_bc, n_off_list) = std::mem::take(&mut *ctx.totals.lock().unwrap());
@@ -184,7 +224,7 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
         sample: sample.to_string(),
         paired: stats.n_paired > 0,
         long: opts.long,
-        bam_fp: Fp::default().file_content(path).0,
+        bam_fp: input,
         opts_fp: opts.fp().0,
         pair_info: true,
         qual_info: true,
@@ -207,6 +247,11 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
         ..Default::default()
     };
     (s.splice, s.exon, s.fsplice, s.fexon, s.pairs.rest, s.fpair_ex) = t;
+    if mode.multi {
+        let m = hesjc_sjc::multi::sets_of(std::mem::take(&mut *ctx.multi.lock().unwrap()));
+        eprintln!("  [scan {}] multi-mapped reads {} in {} sets of places", sample, m.iter().map(|x| x.n as u64).sum::<u64>(), m.len());
+        s.multi = Some(m);
+    }
     if s.bc.is_some() {
         let reads = s.count_cells();
         if let Some(m) = &mut s.bc {
@@ -295,6 +340,7 @@ impl Work for ScanCtx {
             counts: tables__counts(&mut lc.t),
             loose,
             al: lc.al.as_mut().map(|a| a.take(bound)),
+            multi: std::mem::take(&mut lc.multi),
             stats: std::mem::take(&mut lc.stats),
             n_umi_dup: std::mem::take(&mut lc.n_umi_dup),
             n_no_bc: std::mem::take(&mut lc.n_no_bc),
@@ -310,6 +356,9 @@ impl Work for ScanCtx {
             st.send(seq, a);
         }
         self.spans.lock().unwrap().push((seq, o.span));
+        if !o.multi.is_empty() {
+            self.multi.lock().unwrap().extend(o.multi);
+        }
         let start = o.bound.unwrap_or((u32::MAX, 0));
         for (p, (rights, held, mols)) in self.pairers.iter().zip(o.loose) {
             p.send(seq, Loose { seq, start, rights, held, mols });

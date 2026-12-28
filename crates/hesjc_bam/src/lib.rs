@@ -2,6 +2,7 @@
 //!
 //! he_zip inflates the BGZF blocks in parallel and hands out chunks in file order; a framer cuts the records into batches and
 //! hands each to the consumer (`stream::stream`), or to an iterator (`BamStream`).
+pub mod cmp;
 pub mod index;
 pub mod order;
 pub mod record;
@@ -12,4 +13,5 @@ pub mod write;
 
 pub use record::{Aux, AuxIter, Record};
 pub use write::{BamOut, Core, Piece, Raw};
-pub use stream::{header, stream_work, BamStream, Batch, Header, StreamOpts, Work};
+pub use types::Site;
+pub use stream::{header, stream_work, BamStream, Batch, Feed, Header, StreamOpts, Work};

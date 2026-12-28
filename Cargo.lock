@@ -158,6 +158,9 @@ dependencies = [
 [[package]]
 name = "he_hash"
 version = "0.1.0"
+dependencies = [
+ "he_par",
+]
 
 [[package]]
 name = "he_http"
@@ -216,6 +219,15 @@ name = "he_rec_derive"
 version = "0.1.0"
 
 [[package]]
+name = "he_sra"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "he_par",
+ "he_zip",
+]
+
+[[package]]
 name = "he_stats"
 version = "0.1.0"
 dependencies = [
@@ -270,6 +282,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hesjc_align"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "he_block",
+ "he_hash",
+ "he_par",
+ "he_sra",
+ "he_yml",
+ "he_zip",
+ "hesjc_scan",
+ "hesjc_sjc",
+ "hesjc_util",
+]
+
+[[package]]
 name = "hesjc_anno"
 version = "0.1.0"
 dependencies = [
@@ -321,6 +349,7 @@ dependencies = [
  "he_yml",
  "he_zip",
  "hesjc_algo",
+ "hesjc_align",
  "hesjc_anno",
  "hesjc_bam",
  "hesjc_cells",

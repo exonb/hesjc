@@ -109,3 +109,26 @@ pub struct BamStream {
     pub(crate) f: Framer,
     pub(crate) done: bool,
 }
+
+/// Records made in memory (an aligner's coordinate-sorted output) worked as the runs of a stream (`Work`), without a file: every
+/// buffer of whole records given in order is a run on a task of the group. At most `limit` runs are in flight; `push` waits.
+pub struct Feed<W: Work> {
+    /// with `Work::whole_places`: the last place of the buffers so far, waiting for the next
+    pub(crate) tail: Vec<u8>,
+    pub(crate) seq: u64,
+    pub(crate) whole_places: bool,
+    pub(crate) w: Arc<W>,
+    pub(crate) group: he_par::Group,
+    pub(crate) flight: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) limit: usize,
+}
+
+/// A genome position at which two BAM files are compared read by read (`cmp::bamcmp`): 0-based, the base looked for, a label to
+/// tally by
+#[derive(Clone, Debug)]
+pub struct Site {
+    pub chrom: String,
+    pub pos: u32,
+    pub alt: u8,
+    pub class: String,
+}

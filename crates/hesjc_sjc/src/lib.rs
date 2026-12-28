@@ -14,6 +14,7 @@ pub mod index;
 pub mod keys;
 mod keys_v9;
 pub mod links;
+pub mod multi;
 mod meta;
 mod pairs;
 pub mod policy;

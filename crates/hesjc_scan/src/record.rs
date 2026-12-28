@@ -273,6 +273,12 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
     if fg & flags::SUPPL != 0 {
         lc.stats.outcomes[outcome::SUPPL] += 1;
     }
+    if fg & (flags::MULTI | flags::SUPPL) == flags::MULTI && lc.mode.multi {
+        // every place of a multi-mapped read, its mates by the left one's start (`Sjc::multi`)
+        let same = fl & flag::PAIRED != 0 && fl & flag::MATE_UNMAPPED == 0 && rec.mate_ref_id() == rec.ref_id();
+        let key = if same { pos.min(rec.mate_pos().max(0) as u32) } else { pos };
+        lc.multi.push((name_hash(rec.name()), rec.ref_id() as u32, key, (fl & flag::READ2 != 0) as u8, ori_code(fl), lc.blocks.clone()));
+    }
     if fg & flags::SECONDARY != 0 && (lc.blocks.len() == 1 || opts.long) {
         // an unspliced secondary alignment is not kept: the primary of a multi-mapped read is (flags::MULTI); counted in the
         // outcomes only. Spliced ones stay: regtools (LeafCutter) counts their junctions

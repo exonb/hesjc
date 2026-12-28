@@ -61,6 +61,13 @@ impl Genome {
         refs.iter().map(|r| r.1 as u64).sum()
     }
 
+    /// A reference held elsewhere (base codes 0..3, 4 other; one sequence per reference) under the rules of `o`; `fasta`: the file
+    /// name it was made from, `ref_fp` of its sequences (`hesjc_sjc::alleles::ref_fp_of`).
+    pub fn of(seqs: Vec<Vec<u8>>, o: &SnpOpts, fasta: &str, ref_fp: u64) -> Genome {
+        let spec = AlleleSpec { fasta: fasta.to_string(), ref_fp, min_q: o.min_q, trim: o.trim, min_alt: o.min_alt, ..Default::default() };
+        Genome { seqs, spec, links: o.links }
+    }
+
     pub fn load(o: &SnpOpts, refs: &[(String, u32)]) -> Result<Genome> {
         let fa = Fasta::open(&o.fasta)?;
         let seqs: Vec<Vec<u8>> = he_par::global()

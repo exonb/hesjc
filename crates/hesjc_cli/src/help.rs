@@ -55,6 +55,12 @@ pub(crate) fn resolve(mut v: Vec<OsString>) -> Result<Vec<OsString>, String> {
 #[rustfmt::skip]
 pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
     ("Build, once", &[
+        e("align", "align", "reads (FASTQ or SRA, raw: trimmed in memory) aligned straight to .sjc", "hesjc align --index mm39 --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a\nhesjc align --index mm39 --sra SRR30424934.sra -o sjc/SRR30424934\nhesjc align --index mm39 --sra x.sra -o sjc/x --set snp_fasta=mm39.fa --bam coord"),
+        e("align index", "align-index", "the genome index of align", "hesjc align index --fasta mm39.fa -o mm39\nhesjc align motif --index mm39\nhesjc align annot --gtf mm39.gtf -o mm39"),
+        e("align motif", "align-motif", "the splice-motif tables of an index", "hesjc align motif --index mm39"),
+        e("align annot", "align-annot", "the annotation tables of an index", "hesjc align annot --gtf mm39.gtf -o mm39"),
+        e("align merge", "align-merge", "microexon tables of many runs as one", "hesjc align merge -o me.tsv sjc/*.me.tsv"),
+        e("fq", "fq", "FASTQ trimmed and filtered as fastp, of FASTQ or an SRA run", "hesjc fq --r1 a_1.fq.gz --r2 a_2.fq.gz --o1 t_1.fq.gz --o2 t_2.fq.gz\nhesjc fq --sra x.sra --o1 x_1.fq.gz --o2 x_2.fq.gz --no-trim --no-filter"),
         e("scan", "scan", "BAM files to .sjc, many at once", "hesjc scan --bam a.bam --bam b.bam -o sjc\nhesjc scan --bam a.bam -o sjc --pairs\nhesjc scan --bam a.bam -o sjc --set snp_fasta=genome.fa --set snp_links=true\nhesjc scan project.yml"),
         e("scan cells", "ssjc", "single cells and spatial spots, to .ssjc", "hesjc scan cells --bam x.bam -o cells --barcodes barcodes.tsv.gz"),
         e("scan long", "lscan", "long reads, bulk or per cell, to .lsjc", "hesjc scan long --bam ont.bam -o long\nhesjc scan long --bam ont.bam -o long --barcode-tag CB --umi-tag UB"),
@@ -128,6 +134,10 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
     ]),
     ("", &[
         e("junc", "junc", "regtools junction files, as `export junc`, with regtools' limits as options", "hesjc junc sjc/*.sjc -o junc"),
+        e("align query", "align-query", "the genome matches of every 32-mer of a sequence", "hesjc align query --index mm39 --seq ACGT..."),
+        e("dev allelecmp", "allelecmp", "two .sjc files of the same reads compared at heterozygous sites: reference bias, lost alt reads", "hesjc dev allelecmp --a new.sjc --b star.sjc --window 75 --truth genotypes.tsv -o cmp"),
+        e("dev bamcmp", "bamcmp", "two BAM files of the same reads compared mate by mate at positions", "hesjc dev bamcmp --sites sites.csv --a new.bam --b star.bam -o cmp"),
+        e("dev matediff", "matediff", "two BAM files of the same reads: the mapped mates only one of them has, by class", "hesjc dev matediff --a new.bam --b star.bam -o diff"),
         e("dev gridcheck", "gridcheck", "do splice reads cross the exon boundaries of the annotation", "hesjc dev gridcheck sjc/*.sjc --jcdb genes.jcdb -o check"),
         e("dev gridfill", "gridfill", "cut points the annotation lacks", "hesjc dev gridfill sjc/*.sjc --jcdb genes.jcdb --fasta genome.fa -o fill"),
         e("dev regions", "regions", "genes cut at their constitutive exons", "hesjc dev regions sjc/*.sjc --jcdb genes.jcdb -o regions.hbc"),
@@ -233,6 +243,7 @@ pub(crate) fn dress(mut c: Command) -> Command {
 /// name, title, text
 pub(crate) const DOCS: &[(&str, &str, &str)] = &[
     ("readme", "what it does, every task with its command, limits", include_str!("../../../Readme.md")),
+    ("align", "reads (FASTQ, SRA) aligned straight to .sjc; trimmed FASTQ", include_str!("../../../docs/align.md")),
     ("annotation", "tables and queries of an annotation index", include_str!("../../../docs/annotation.md")),
     ("decon", "cell composition, and how to build a reference", include_str!("../../../docs/decon.md")),
     ("cells", "single cells and long reads: counts, clusters, cell types", include_str!("../../../docs/cells.md")),

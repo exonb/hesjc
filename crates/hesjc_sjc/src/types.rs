@@ -319,6 +319,23 @@ pub struct TabBuilder<K: Rec> {
     pub pending: Vec<(K, u32)>,
 }
 
+/// One place of a multi-mapped read: its reference and the blocks of each mate (the second empty: single-end, or a mate whose
+/// partner is not at this place)
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MPlace {
+    pub ref_id: u32,
+    /// read orientation of the place (`SpKey::ori`: 1 / 2 the strand a library type reads it on, 0 none)
+    pub ori: u8,
+    pub mates: [Vec<(u32, u32)>; 2],
+}
+
+/// The places of a multi-mapped read (sorted, each once) and the reads that have exactly these places
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MSet {
+    pub n: u32,
+    pub places: Vec<MPlace>,
+}
+
 /// Reader of encoded bytes (blocks, header, index).
 pub struct Cur<'a> {
     pub b: &'a [u8],
@@ -518,6 +535,9 @@ pub struct Sjc {
     pub alleles: Option<(AlleleSpec, Tab<Site>)>,
     /// allele links (with `alleles`)
     pub links: Option<Tab<Link>>,
+    /// the places of every multi-mapped read, a set of places once with its reads (`multi.rs`); None: not recorded (barcode
+    /// and long-read scans, files scanned before)
+    pub multi: Option<Vec<MSet>>,
     /// the counts of every cell at the sites of `alleles` (a barcode file with `alleles`)
     pub cell_alleles: Option<Tab<CellSite>>,
     /// metadata (YAML): `scan:` / `reads:` made when written (`meta.rs`), the other sections kept (`bam:` the BAM header of the
@@ -566,6 +586,8 @@ pub mod table {
     pub const PAIR_LINKS: u8 = 9;
     /// allele counts by cell (`.ssjc`)
     pub const CELL_ALLELES: u8 = 10;
+    /// the places of the multi-mapped reads (`multi.rs`)
+    pub const MULTI: u8 = 11;
 }
 
 /// An open `.sjc` file: its header and its block index (the last one written: things are added to a file by appending them, a

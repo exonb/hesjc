@@ -1,6 +1,7 @@
 //! The everyday questions of samtools answered from `.sjc` files: `counts` (flagstat, idxstats), `cover` (coverage, depth), `view`
 //! (the patterns as BED12), `verify` (quickcheck), `merge`, and `bam` (a BAM file made from the patterns). What is common to them is here: the places asked for (`area`) and
 //! the fold over the reads near them (`near`). No result depends on the number of threads.
+pub mod allelecmp;
 pub mod bam;
 pub mod counts;
 pub mod cover;

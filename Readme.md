@@ -12,7 +12,8 @@
 `hesjc` reads a BAM file once and writes a `.sjc` file: every distinct alignment pattern (blocks, introns, strand, flags) with
 the number of reads that show it. The file is a small fraction of the BAM file and answers the questions the BAM file is
 usually opened for: junctions, coverage, gene counts, quality, plots, and the input of splicing programs. The commands work on
-one sample or on hundreds at once, and the BAM file can stay in the archive.
+one sample or on hundreds at once, and the BAM file can stay in the archive. With its own aligner, `hesjc align`, raw reads (FASTQ
+or an SRA run) become a `.sjc` directly, without a BAM file.
 
 ## Speed and size
 
@@ -43,6 +44,7 @@ and Intel in one program, macOS 13 or later). The macOS program is not tested; i
 ```bash
 hesjc jcdb --gtf genes.gtf -o genes.jcdb          # index an annotation, once
 hesjc scan --bam a.bam --bam b.bam -o sjc         # BAM -> sjc/a.sjc, sjc/b.sjc
+hesjc align --index idx --r1 c_1.fq.gz --r2 c_2.fq.gz -o sjc/c   # or reads -> sjc/c.sjc (index: `hesjc docs align`)
 
 hesjc check sjc/*.sjc --jcdb genes.jcdb -o qc.csv               # quality, one row per sample
 hesjc count sjc/*.sjc --jcdb genes.jcdb -o counts               # gene counts
@@ -114,6 +116,9 @@ hesjc export bam sjc/a.sjc --fasta genome.fa --region chr2:76700000-76900000 -o 
 | task | command |
 |---|---|
 | BAM to `.sjc`, many at once | `hesjc scan --bam a.bam --bam b.bam -o sjc` |
+| raw reads (FASTQ or an SRA run) to `.sjc`, aligned and trimmed in memory | `hesjc align --index idx --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a` |
+| ... the genome index, once | `hesjc align index`, `hesjc align motif`, `hesjc align annot` |
+| FASTQ trimmed as fastp, of FASTQ or an SRA run | `hesjc fq --sra x.sra --o1 x_1.fq.gz --o2 x_2.fq.gz` |
 | ... with the mate pairs, which `export dexseq` counts | `hesjc scan --bam a.bam -o sjc --pairs` |
 | ... with alleles, and the reads that carry them | `hesjc scan --bam a.bam -o sjc --set snp_fasta=genome.fa --set snp_links=true` |
 | single cells and spatial spots (STARsolo, Cell Ranger, Space Ranger) | `hesjc scan cells --bam x.bam -o cells --barcodes barcodes.tsv.gz` |

@@ -9,7 +9,7 @@
 //! guess was it (the walk from a true start is unique); else it works the chunk itself.
 use crate::record::Record;
 use crate::types::Guess;
-pub use crate::types::{BamStream, Batch, BatchIter, Header, StreamOpts, Work};
+pub use crate::types::{BamStream, Batch, BatchIter, Feed, Header, StreamOpts, Work};
 use crate::types::{Ahead, Framer, Lead, Pending};
 use anyhow::{anyhow, bail, Result};
 use he_par::Group;
@@ -273,6 +273,59 @@ impl<W: Work> Lead<W> {
             self.work(move |w| run_of(w, &t, 0, t.len()));
         }
         Ok(())
+    }
+}
+
+impl<W: Work> Feed<W> {
+    pub fn new(group: &Group, w: Arc<W>) -> Feed<W> {
+        let whole_places = w.whole_places() && !w.ahead();
+        Feed { tail: Vec::new(), seq: 0, whole_places, w, group: group.clone(), flight: Default::default(), limit: 2 * group.pool().width() + 2 }
+    }
+
+    /// The next records in order: whole records, each `[u32 block_size][body]`.
+    pub fn push(&mut self, buf: Vec<u8>) -> Result<()> {
+        let mut b = if self.tail.is_empty() {
+            buf
+        } else {
+            let mut t = std::mem::take(&mut self.tail);
+            t.extend_from_slice(&buf);
+            t
+        };
+        if whole(&b, 0) != b.len() {
+            bail!("records handed to a scan end inside a record");
+        }
+        if self.whole_places {
+            let cut = last_place(&b, 0, b.len());
+            self.tail = b[cut..].to_vec();
+            b.truncate(cut);
+        }
+        if !b.is_empty() {
+            self.run(b);
+        }
+        Ok(())
+    }
+
+    /// The last records (a place held back); the runs end on the group's tasks.
+    pub fn end(mut self) {
+        let t = std::mem::take(&mut self.tail);
+        if !t.is_empty() {
+            self.run(t);
+        }
+    }
+
+    fn run(&mut self, b: Vec<u8>) {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        let (pool, f, limit) = (self.group.pool().clone(), self.flight.clone(), self.limit);
+        pool.help_until(|| f.load(Acquire) < limit);
+        f.fetch_add(1, AcqRel);
+        let (w, seq) = (self.w.clone(), self.seq);
+        self.seq += 1;
+        self.group.spawn(he_par::NORMAL, "feed-run", move || {
+            let out = run_of(&*w, &b, 0, b.len());
+            w.commit(out, seq);
+            f.fetch_sub(1, AcqRel);
+            pool.wake();
+        });
     }
 }
 

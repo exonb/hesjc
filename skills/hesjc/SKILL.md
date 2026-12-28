@@ -44,6 +44,7 @@ Do not guess an option or a column name; look it up there. In a checkout of the 
 
 | question | command |
 |---|---|
+| raw reads (FASTQ, an SRA run) to `.sjc`, no BAM; trimmed FASTQ | `align` (`hesjc docs align`); `fq` |
 | a gene or region: depth, reads, junctions, reads that skip it | `query` |
 | a filter, a sum, a ranking, a table to continue with | `sql` |
 | many questions in a row, or from Python or R | `serve`, then `GET /sql?q=...` |

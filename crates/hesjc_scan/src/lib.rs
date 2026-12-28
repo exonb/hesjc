@@ -18,4 +18,4 @@ pub use load::{cached, load_cached, load_or_scan, open_cached, open_or_scan, sam
 pub use pair::{merge_blocks, union_blocks};
 pub use record::ori_code;
 pub use scan::{bam__pairs, bam__sjc, SCAN_VERSION};
-pub use types::{BcOpts, ScanOpts, SnpOpts};
+pub use types::{BcOpts, Genome, ScanOpts, SjcFeed, SnpOpts};

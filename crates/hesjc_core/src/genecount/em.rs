@@ -9,7 +9,9 @@
 //!     length = TPM-weighted effective transcript length (tximport's avgTxLength, for the length offset of the GLM).
 //! The fragment length distribution comes from merged pairs (merged only when the mates touch, so long inserts are under-represented;
 //! the log gives the merged share and the mean); with too few merged fragments salmon's default N(250, 25) is used. Multi-mapping
-//! alignments (NH > 1) enter when `multi` is on (default): each carries 1 / (mean alignments per multi-mapping read) of a fragment.
+//! alignments (NH > 1) enter when `multi` is on (default). A file with the places of its multi-mapped reads (`Sjc::multi`) gives each
+//! such read once, compatible with the transcripts of all its places (salmon's and RSEM's treatment: the unique reads of the
+//! places decide the split, places that no read tells apart share alike); without it a read counts at its primary alignment.
 use crate::indexer::jcdb::JcDb;
 use crate::indexer::sjc::{flags, Level, LibType, ReadPolicy, Sjc};
 use he_hash::AHashMap as HashMap;
@@ -362,8 +364,12 @@ pub fn sample_tx(db: &JcDb, ix: &TxIndex, s: &Sjc, lib: LibType, multi: bool) ->
     let pol = ReadPolicy { level: Level::Fragment, allow, read_length: None, lib, pair_deny: 0, qual_deny: 0 };
     let cids: Vec<Option<u32>> = s.refs.iter().map(|(nm, _)| db.chrom_id(nm)).collect();
     let paired = s.paired;
+    let sets = s.multi.as_ref().filter(|_| multi);
     let add = |acc: &mut Acc, ref_id: u32, fl: u8, merged: bool, blocks: &[(i64, i64)], c: u32, req: Option<u8>| {
         let w = c as f64 * if paired && !merged { 0.5 } else { 1.0 };
+        if fl & flags::MULTI != 0 && sets.is_some() {
+            return;
+        }
         if fl & flags::MULTI != 0 {
             acc.m_frag += w;
             if let Some(cid) = cids.get(ref_id as usize).copied().flatten() {
@@ -403,6 +409,31 @@ pub fn sample_tx(db: &JcDb, ix: &TxIndex, s: &Sjc, lib: LibType, multi: bool) ->
         pol.par_fold_exon(s, parts, Acc::new, |acc, k, c, req| add(acc, k.ref_id, k.flags, k.merged(), &[(k.start0 as i64, k.end0())], c, req))));
     for a in sp.into_iter().chain(ex) {
         acc.merge(a);
+    }
+    // the multi-mapped reads by their sets of places: compatible with a transcript at any place (both mates there)
+    for set in sets.into_iter().flatten() {
+        let w = set.n as f64;
+        acc.m_frag += w;
+        let mut cls: Vec<u32> = vec![];
+        for p in &set.places {
+            let (Some(cid), Ok(req)) = (cids.get(p.ref_id as usize).copied().flatten(), hesjc_sjc::read_strand(p.ori, lib)) else { continue };
+            let blocks = |m: &[(u32, u32)]| m.iter().map(|b| (b.0 as i64, b.1 as i64)).collect::<Vec<_>>();
+            classify(db, ix, cid, &blocks(&p.mates[0]), req, &mut acc.sc);
+            let mut a = std::mem::take(&mut acc.sc.out);
+            if !p.mates[1].is_empty() {
+                classify(db, ix, cid, &blocks(&p.mates[1]), req, &mut acc.sc);
+                intersect(&mut a, &acc.sc.out);
+            }
+            cls.extend_from_slice(&a);
+            acc.sc.out = a;
+        }
+        cls.sort_unstable();
+        cls.dedup();
+        if cls.is_empty() {
+            acc.unassigned += w;
+        } else {
+            add_class(&mut acc.mclasses, &cls, w);
+        }
     }
     let unassigned = acc.unassigned;
     let pairs = acc.merged + acc.mates / 2.0;

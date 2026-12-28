@@ -36,6 +36,8 @@ he_geom = { path = "../hetools/crates/he_geom" }
 he_bin = { path = "../hetools/crates/he_bin" }
 he_rec = { path = "../hetools/crates/he_rec" }
 he_hvb = { path = "../hetools/crates/he_hvb" }
+he_block = { path = "../hetools/crates/he_block" }
+he_sra = { path = "../hetools/crates/he_sra" }
 hesjc_util = { path = "crates/hesjc_util" }
 hesjc_jcdb = { path = "crates/hesjc_jcdb" }
 hesjc_sjc = { path = "crates/hesjc_sjc" }
@@ -47,6 +49,7 @@ hesjc_cells = { path = "crates/hesjc_cells" }
 hesjc_lr = { path = "crates/hesjc_lr" }
 hesjc_algo = { path = "crates/hesjc_algo" }
 hesjc_anno = { path = "crates/hesjc_anno" }
+hesjc_align = { path = "crates/hesjc_align" }
 
 [profile.release]
 opt-level = 3

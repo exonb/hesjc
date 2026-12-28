@@ -31,16 +31,24 @@ impl AlleleSpec {
 pub fn ref_fp(fasta: &Path) -> Result<u64> {
     let fai = PathBuf::from(format!("{}.fai", fasta.display()));
     let t = std::fs::read_to_string(&fai).with_context(|| format!("read {} (samtools faidx)", fai.display()))?;
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for l in t.lines() {
+    Ok(ref_fp_of(t.lines().map(|l| {
         let mut f = l.split('\t');
-        for x in [f.next().unwrap_or(""), "\t", f.next().unwrap_or(""), "\n"] {
+        (f.next().unwrap_or(""), f.next().unwrap_or(""))
+    })))
+}
+
+/// `ref_fp` of the sequences (name, length as written in the .fai) in the order of the fasta: the same number for a reference
+/// held elsewhere (an aligner's index)
+pub fn ref_fp_of<'a>(seqs: impl IntoIterator<Item = (&'a str, &'a str)>) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for (name, len) in seqs {
+        for x in [name, "\t", len, "\n"] {
             for &c in x.as_bytes() {
                 h = (h ^ c as u64).wrapping_mul(0x100_0000_01b3);
             }
         }
     }
-    Ok(h)
+    h
 }
 
 impl Site {

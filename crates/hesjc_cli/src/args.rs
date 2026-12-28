@@ -465,6 +465,56 @@ pub(crate) enum Cmd {
     Serve(crate::cmd_sql::ServeArgs),
     #[command(flatten)]
     Sam(crate::cmd_sam::SamCmd),
+    #[command(flatten)]
+    Align(crate::cmd_align::AlignCmd),
+    /// two .sjc files of the same reads (two aligners, two versions of one) compared at their heterozygous-looking sites: the alt share
+    /// of each, the alt and reference reads of A over B, sites only one of them shows; by the number of other such sites within
+    /// --window (a read over several variants is the hard case) and, with --truth (the sample's genotypes, `bcftools query -f
+    /// '%CHROM\t%POS\t%REF\t%ALT\t[%GT]\n'`), by what the DNA says the site is. OUT.summary.csv, OUT.sites.csv (the --sites of
+    /// `dev bamcmp`). Both files need an allele table (scan with snp_fasta)
+    Allelecmp {
+        #[arg(long)]
+        a: PathBuf,
+        #[arg(long)]
+        b: PathBuf,
+        #[arg(long)]
+        truth: Option<PathBuf>,
+        /// read length: sites closer than this can sit in one read
+        #[arg(long, default_value_t = 100)]
+        window: u32,
+        #[arg(short = 'o', long = "out")]
+        out: PathBuf,
+    },
+    /// two BAM files of the same reads (two aligners, two versions of one) compared mate by mate at given positions: what A did with
+    /// every mate of B that shows the base looked for (primary, NH 1, base quality >= 20): same, multi (NH > 1), other_base, clipped,
+    /// gap (deletion or intron), absent. SITES: CSV with header chrom,pos,alt,class (pos 0-based, as the alleles of `sql`; class a
+    /// label to tally by). OUT.summary.csv: class, status, mates; OUT.absent.csv: each absent mate with A's record of it anywhere
+    /// (unmapped too, its tags ml / uT / tl), positions 1-based. The files need not be sorted or indexed
+    Bamcmp {
+        #[arg(long)]
+        sites: PathBuf,
+        #[arg(long)]
+        a: PathBuf,
+        #[arg(long)]
+        b: PathBuf,
+        #[arg(short = 'o', long = "out")]
+        out: PathBuf,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// two BAM files of the same reads: the primary mapped mates only one of them has. OUT.summary.csv: side (a_only / b_only),
+    /// rescued (rs tag), tier (last part of the ml label), mismatches (nM), shape (indel / clip / spliced / plain), multi (NH > 1),
+    /// mate_in_other (the other file maps its mate), mates; OUT.sample.csv: every 1000th such mate. Unsorted files are fine
+    Matediff {
+        #[arg(long)]
+        a: PathBuf,
+        #[arg(long)]
+        b: PathBuf,
+        #[arg(short = 'o', long = "out")]
+        out: PathBuf,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// what every junction of the coding genes does to the reading frame: none, a premature stop that triggers nonsense-mediated decay
     /// (NMD), or another change. From the annotation and the genome, with the novel exons and junctions of --sjc: nmd_junctions.tsv,
     /// nmd_tx.tsv, nmd_summary.txt

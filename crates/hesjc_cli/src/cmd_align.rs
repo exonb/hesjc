@@ -1,0 +1,328 @@
+//! Reads to `.sjc` without a BAM (`hesjc_align`): the genome index and its annotation tables, the alignment of FASTQ or SRA runs
+//! (trimmed in memory as fastp would), and trimmed FASTQ for other programs.
+use anyhow::{bail, Context, Result};
+use clap::{Args, Subcommand};
+use hesjc_align::reads::Input;
+use hesjc_core::settings::Settings;
+use std::path::PathBuf;
+
+#[derive(Subcommand)]
+pub(crate) enum AlignCmd {
+    /// paired (or, without --r2, single-end) FASTQ, or an unaligned SRA run read directly (--sra), aligned to the genome: PREFIX.sjc
+    /// (the tables of a scan of the alignments, made as they leave the sort: no BAM is needed), PREFIX.ReadsPerGene.tab, the
+    /// microexon table PREFIX.me.tsv and PREFIX.summary.tsv. Raw reads are fine: poly(G) tails and adapters are cut in memory as fastp
+    /// does (PREFIX.trim.csv, PREFIX.insert.csv). A BAM only when asked for (--bam coord)
+    Align(AlignArgs),
+    /// the genome index of `align`: 2-bit genome and the minimizer of every 32-mer (about 2.9 GB for mm39 / hg38, 1.5 min, 8 GB to build)
+    #[command(name = "align-index")]
+    AlignIndex {
+        #[arg(long)]
+        fasta: PathBuf,
+        #[arg(short, long)]
+        out: PathBuf,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// the genome-wide splice-motif tables, inside an index folder
+    #[command(name = "align-motif")]
+    AlignMotif {
+        #[arg(long)]
+        index: PathBuf,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// the annotation of `align`: GTF -> genes.tsv, introns.tsv, transcripts.tsv (every gene type kept)
+    #[command(name = "align-annot")]
+    AlignAnnot {
+        #[arg(long)]
+        gtf: PathBuf,
+        #[arg(short, long)]
+        out: PathBuf,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// the microexon tables of many runs (PREFIX.me.tsv) as one table, a row per locus and a column per sample
+    #[command(name = "align-merge")]
+    AlignMerge {
+        #[arg(short, long)]
+        out: PathBuf,
+        files: Vec<PathBuf>,
+    },
+    /// every 32-mer of a sequence, both strands: its exact matches in the genome, as the seeding of `align` finds them
+    #[command(name = "align-query")]
+    AlignQuery {
+        #[arg(long)]
+        index: PathBuf,
+        #[arg(long)]
+        seq: String,
+        /// positions shown per 32-mer
+        #[arg(long, default_value_t = 5)]
+        show: usize,
+    },
+    /// FASTQ of FASTQ or of an SRA run, trimmed and filtered as fastp by default (poly(G) tails; adapters by mate overlap or learnt
+    /// sequence; pairs failing Q15 40 % / N > 5 / length < 15 dropped), for other programs. `--sra RUN.sra --no-trim --no-filter` is
+    /// the run as fasterq-dump --split-files writes it. `align` takes the same inputs and trims by itself. Tallies in
+    /// O1-stem.trim.csv, fragment lengths in O1-stem.insert.csv
+    Fq(FqArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct Reads {
+    #[arg(long, required_unless_present = "sra")]
+    r1: Option<PathBuf>,
+    /// mate 2; without it the reads are single-end
+    #[arg(long)]
+    r2: Option<PathBuf>,
+    /// an unaligned SRA run (.sra) read directly, without fasterq-dump: pairs or single reads by its layout
+    #[arg(long, conflicts_with_all = ["r1", "r2"])]
+    sra: Option<PathBuf>,
+    /// only the first N pairs
+    #[arg(long)]
+    max_pairs: Option<u64>,
+}
+
+impl Reads {
+    fn input(&self) -> Result<Input<'_>> {
+        Ok(match (&self.sra, &self.r1) {
+            (Some(p), _) => Input::sra(p)?,
+            (None, Some(r1)) => Input::Fastq(r1, self.r2.as_deref()),
+            (None, None) => bail!("give --r1 or --sra"),
+        })
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct FqArgs {
+    #[command(flatten)]
+    reads: Reads,
+    /// read 1 (.gz: gzip)
+    #[arg(long)]
+    o1: PathBuf,
+    /// read 2 (paired input)
+    #[arg(long)]
+    o2: Option<PathBuf>,
+    #[arg(long)]
+    no_trim: bool,
+    #[arg(long)]
+    no_filter: bool,
+    #[arg(long)]
+    threads: Option<usize>,
+}
+
+#[derive(Args)]
+pub(crate) struct AlignArgs {
+    #[arg(long)]
+    index: PathBuf,
+    /// folder with genes.tsv / introns.tsv / transcripts.tsv (default: the index folder)
+    #[arg(long)]
+    annot: Option<PathBuf>,
+    #[command(flatten)]
+    reads: Reads,
+    /// output prefix; the sample is its file name
+    #[arg(short, long)]
+    out: PathBuf,
+    /// no .sjc
+    #[arg(long)]
+    no_sjc: bool,
+    /// the .sjc keeps which mates belong together when they do not overlap (as `scan --pairs`)
+    #[arg(long)]
+    pairs: bool,
+    /// scan setting key=value of the .sjc (repeatable; `hesjc docs params`): the allele rules snp_min_q, snp_min_alt, snp_trim,
+    /// snp_links (default here: true)
+    #[arg(long = "set")]
+    set: Vec<String>,
+    /// no allele table in the .sjc (by default it counts the alleles against the genome of the index, with the patterns that carry
+    /// them, as `scan --set snp_fasta=genome.fa --set snp_links=true`)
+    #[arg(long)]
+    no_snp: bool,
+    /// alignments: none | coord (coordinate-sorted) | unsorted
+    #[arg(long, default_value = "none")]
+    bam: String,
+    /// deflate level of the BAM (0-1 fastest, 2-4 fast, 5-7 default, 8-9 best)
+    #[arg(long, default_value_t = 1)]
+    bam_level: u32,
+    /// memory for sorting before sorted runs go to disk (GiB) [default: 4, 1 with --low-mem]
+    #[arg(long)]
+    sort_mem: Option<f64>,
+    /// low memory: motif tables only inside genes, memo of results capped (--memo-mem 2), --sort-mem 1; same output, somewhat slower
+    #[arg(long)]
+    low_mem: bool,
+    /// map the index files instead of loading private copies: concurrent runs share them
+    #[arg(long)]
+    mmap: bool,
+    /// cap of the per-sequence result memo (GiB, approximate); beyond it results are computed again
+    #[arg(long)]
+    memo_mem: Option<f64>,
+    /// hit lists of seed windows in repeat families kept for reuse (GiB; 0 = off) [default: 0.5, 0.25 with --low-mem]
+    #[arg(long)]
+    win_memo: Option<f64>,
+    /// BAM tags: all | minimal (NH HI AS nM XS)
+    #[arg(long, default_value = "all")]
+    tags: String,
+    /// also keep mates without a proper partner (single mates, discordant pairs) as single alignments, and count a lone mapped mate;
+    /// default: such pairs are unmapped and not counted, as STAR
+    #[arg(long)]
+    unpaired: bool,
+    /// pairs aligned to more loci are unmapped (STAR outFilterMultimapNmax)
+    #[arg(long, default_value_t = 10)]
+    max_multi: usize,
+    /// exact matches only (no mismatch / clipping tier)
+    #[arg(long)]
+    no_tol: bool,
+    /// tolerant tier: the one edit is a mismatch only, no deletion (1-19 nt) or insertion (1-10 nt)
+    #[arg(long)]
+    no_indel: bool,
+    /// no loose tier (mates the exact and tolerant tiers leave unmapped: up to 5 mismatches, ungapped blocks joined through
+    /// annotated introns)
+    #[arg(long)]
+    no_loose: bool,
+    /// no trimming (default: poly(G) tails and adapters cut in memory as fastp does)
+    #[arg(long)]
+    no_trim: bool,
+    /// map every pair (default: pairs failing fastp's read filters are dropped, as fastp drops them: a mate with > 40 % of its
+    /// bases below Q15, > 5 N, or < 15 bases after trimming; counted in PREFIX.trim.csv)
+    #[arg(long)]
+    no_filter: bool,
+    /// variants accepted as matches (contig, 1-based position, ref, alt per line)
+    #[arg(long)]
+    var: Option<PathBuf>,
+    /// ReadsPerGene: also count multi-locus pairs whose loci all lie in one gene
+    #[arg(long)]
+    count_multi_same_gene: bool,
+    /// per-mate text table of all explanations, for debugging: none | novel (mates with novel structure) | all
+    #[arg(long, default_value = "none")]
+    reads_table: String,
+    /// result cache shared by runs (created if missing, new sequences appended)
+    #[arg(long)]
+    cache: Option<PathBuf>,
+    /// decoy run: novel splice sites must carry the opposite-strand motif (chance-level control)
+    #[arg(long)]
+    decoy: bool,
+    #[arg(long, default_value_t = 51)]
+    max_me: usize,
+    #[arg(long, default_value_t = 32)]
+    max_expl: usize,
+    #[arg(long, default_value_t = 2000)]
+    max_hits: usize,
+    #[arg(long, default_value_t = 200000)]
+    max_work: usize,
+    #[arg(long)]
+    threads: Option<usize>,
+}
+
+pub(crate) fn run(cmd: AlignCmd) -> Result<()> {
+    match cmd {
+        AlignCmd::Align(a) => align(&a)?,
+        AlignCmd::AlignIndex { fasta, out, threads } => {
+            he_par::init(threads, None);
+            hesjc_align::build(&fasta, &out)?
+        }
+        AlignCmd::AlignMotif { index, threads } => {
+            he_par::init(threads, None);
+            hesjc_align::motif::build(&index)?
+        }
+        AlignCmd::AlignAnnot { gtf, out, threads } => {
+            he_par::init(threads, None);
+            hesjc_align::annot::prep(&gtf, &out)?
+        }
+        AlignCmd::AlignMerge { out, files } => hesjc_align::merge::merge(&files, &out)?,
+        AlignCmd::AlignQuery { index, seq, show } => query(&index, &seq, show)?,
+        AlignCmd::Fq(a) => {
+            he_par::init(a.threads, None);
+            let t = std::time::Instant::now();
+            let prep = hesjc_align::reads::write_fq(&a.reads.input()?, a.reads.max_pairs, &a.o1, a.o2.as_deref(), !a.no_trim, !a.no_filter)?;
+            let line = prep.report(&hesjc_align::reads::stem(&a.o1))?;
+            eprintln!("[fq] {} in {:.1}s", line.unwrap_or_else(|| format!("{} pairs", prep.stats.pairs)), t.elapsed().as_secs_f64());
+        }
+    }
+    Ok(())
+}
+
+fn align(a: &AlignArgs) -> Result<()> {
+    he_par::init(a.threads, None);
+    let mut snp_index = false;
+    let sjc = if a.no_sjc {
+        None
+    } else {
+        let mut s = Settings::default();
+        s.snp.links = true;
+        for kv in &a.set {
+            let (k, v) = kv.split_once('=').with_context(|| format!("--set {kv}: key=value"))?;
+            if !s.set(k, v)? {
+                bail!("--set {k}: not a setting (`hesjc docs params`)");
+            }
+        }
+        s.scan.pairs = a.pairs;
+        if a.no_snp {
+            s.scan.snp = None;
+        } else if s.scan.snp.is_none() {
+            // the genome of the index; the fasta it was built from only names the table
+            snp_index = true;
+            s.snp.fasta = hesjc_align::read_meta(&a.index)?.fasta.into();
+            s.scan.snp = Some(s.snp.clone());
+        }
+        Some(s.scan)
+    };
+    anyhow::ensure!(sjc.is_some() || a.bam != "none", "--no-sjc with --bam none writes no alignments");
+    let annot = a.annot.clone().unwrap_or_else(|| a.index.clone());
+    let gib = |x: f64| (x * (1u64 << 30) as f64) as usize;
+    hesjc_align::map::run(&hesjc_align::map::RunOpts {
+        index: &a.index,
+        annot: &annot,
+        input: a.reads.input()?,
+        out: &a.out,
+        max_pairs: a.reads.max_pairs,
+        reads: &a.reads_table,
+        cache: a.cache.as_deref(),
+        bam: &a.bam,
+        sjc,
+        snp_index,
+        bam_level: hesjc_align::bam::level(a.bam_level),
+        sort_mem: gib(a.sort_mem.unwrap_or(if a.low_mem { 1.0 } else { 4.0 })),
+        max_multi: a.max_multi,
+        cmdline: std::env::args().collect::<Vec<_>>().join(" "),
+        var: a.var.as_deref(),
+        tags: &a.tags,
+        unpaired: a.unpaired,
+        trim: !a.no_trim,
+        filter: !a.no_filter,
+        count_same: a.count_multi_same_gene,
+        low_mem: a.low_mem,
+        mmap: a.mmap,
+        memo_mem: a.memo_mem.or(a.low_mem.then_some(2.0)).map(gib),
+        win_memo: gib(a.win_memo.unwrap_or(if a.low_mem { 0.25 } else { 0.5 })),
+        cfg: hesjc_align::map::Cfg {
+            max_me: a.max_me,
+            max_expl: a.max_expl,
+            max_hits: a.max_hits,
+            max_work: a.max_work,
+            decoy: a.decoy,
+            tol: !a.no_tol,
+            indel: !a.no_indel,
+            loose: !a.no_loose,
+        },
+    })
+}
+
+fn query(index: &std::path::Path, seq: &str, show: usize) -> Result<()> {
+    he_par::init(None, None);
+    let ix = hesjc_align::Index::open(index)?;
+    let r = hesjc_align::genome::Ref::new(&ix, index)?;
+    let s: Vec<u8> = seq.bytes().map(hesjc_align::enc).collect::<Option<_>>().context("--seq: ACGT only")?;
+    let rc: Vec<u8> = s.iter().rev().map(|&b| 3 - b).collect();
+    println!("offset\tstrand\thits\tpositions");
+    for (strand, q) in [('+', &s), ('-', &rc)] {
+        for (i, h) in hesjc_align::search::find32(&r, q) {
+            let shown: Vec<String> = h
+                .iter()
+                .take(show)
+                .map(|&g| {
+                    let (ci, p) = ix.locate(g as u64);
+                    format!("{}:{}", ix.meta.contigs[ci].name, p + 1)
+                })
+                .collect();
+            println!("{i}\t{strand}\t{}\t{}", h.len(), shown.join(","));
+        }
+    }
+    Ok(())
+}
