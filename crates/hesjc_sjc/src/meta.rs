@@ -40,6 +40,7 @@ impl Sjc {
         let _ = writeln!(t, "  strand: {{agree: {agree}, disagree: {dis}}}");
         let _ = writeln!(t, "  indels: {}", if self.indel_info { "recorded" } else { "not recorded" });
         let _ = writeln!(t, "  quality: {}", if self.qual_info { "recorded" } else { "not recorded" });
+        let _ = writeln!(t, "  clip_sides: {}", if self.clip_info { "recorded" } else { "not recorded" });
         let _ = writeln!(t, "  pairs: {}", pairs_word(self.fpair_info));
         t.push_str("  outcomes:\n");
         for (i, n) in self.stats.outcomes.iter().enumerate() {

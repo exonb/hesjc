@@ -32,6 +32,7 @@ pub fn merge(files: &[PathBuf], name: &str, drop_alleles: bool) -> Result<(Sjc, 
         pair_info: v[0].pair_info,
         qual_info: v[0].qual_info,
         indel_info: v[0].indel_info,
+        clip_info: v[0].clip_info,
         build: crate::build_info::build(),
         strand_hdr: Some(v.iter().map(|s| s.strand()).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))),
         refs: v[0].refs.clone(),
@@ -84,8 +85,8 @@ fn same_kind(files: &[PathBuf], v: &[Sjc]) -> Result<()> {
         if tables_fp(a.opts_fp) != tables_fp(b.opts_fp) {
             no("were scanned with different options or scanner versions: rescan one of them")?;
         }
-        if (a.pair_info, a.qual_info, a.indel_info) != (b.pair_info, b.qual_info, b.indel_info) {
-            no("differ in what was recorded (mate information, quality marks or indels): rescan the older one")?;
+        if (a.pair_info, a.qual_info, a.indel_info, a.clip_info) != (b.pair_info, b.qual_info, b.indel_info, b.clip_info) {
+            no("differ in what was recorded (mate information, quality marks, indels or clip sides): rescan the older one")?;
         }
     }
     Ok(())

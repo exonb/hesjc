@@ -8,11 +8,11 @@ const B: (i64, i64) = (350, 500);
 const C: (i64, i64) = (200, 500);
 
 fn sp(j: &[(u32, u32)], l: u32, r: u32, merged: bool) -> SpKey {
-    SpKey { ref_id: 0, ori: 0, xs: 0, flags: 0, pair: 0, qual: 0, clip: if merged { MERGED_CLIP } else { 0 }, l, r, j: j.to_vec(), bc: 0, ind: None }
+    SpKey { ref_id: 0, ori: 0, xs: 0, flags: 0, pair: 0, qual: 0, clip: if merged { MERGED_CLIP } else { 0 }, lclip: 0, tail: 0, l, r, j: j.to_vec(), bc: 0, ind: None }
 }
 
 fn ex(s: u32, len: u32) -> ExKey {
-    ExKey { ref_id: 0, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, start0: s, alen: len, bc: 0, net: 0 }
+    ExKey { ref_id: 0, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: s, alen: len, bc: 0, net: 0 }
 }
 
 fn sample(name: &str, k: u32) -> Sjc {

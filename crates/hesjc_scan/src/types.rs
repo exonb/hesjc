@@ -241,6 +241,9 @@ pub struct Frag {
     /// `qual::*` marks
     pub qual: u8,
     pub clip: u16,
+    /// clipped bases before the alignment; `tail::*` bits (`SpKey`)
+    pub lclip: u16,
+    pub tail: u8,
     pub blocks: Blocks,
     /// barcode id (`BcIds`), 0 = none
     pub bc: u32,

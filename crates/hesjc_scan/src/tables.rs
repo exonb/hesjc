@@ -19,6 +19,8 @@ pub(crate) fn sp_key(f: &Frag, blocks: &[(u32, u32)], or: u8) -> SpKey {
         pair: f.pair,
         qual: f.qual,
         clip: f.clip,
+        lclip: f.lclip,
+        tail: f.tail,
         l: blocks[0].1 - blocks[0].0,
         r: blocks[n - 1].1 - blocks[n - 1].0,
         j: (0..n - 1).map(|i| (blocks[i].1, blocks[i + 1].0)).collect(),
@@ -29,7 +31,7 @@ pub(crate) fn sp_key(f: &Frag, blocks: &[(u32, u32)], or: u8) -> SpKey {
 
 /// The key of an alignment made of one block, `or` added to its flags
 pub(crate) fn ex_key(f: &Frag, b: (u32, u32), or: u8) -> ExKey {
-    ExKey { ref_id: f.ref_id, ori: f.ori, flags: f.flags | or, pair: f.pair, qual: f.qual, clip: f.clip, start0: b.0, alen: b.1 - b.0, bc: f.bc, net: f.ind.as_ref().map_or(0, |x| x.net) }
+    ExKey { ref_id: f.ref_id, ori: f.ori, flags: f.flags | or, pair: f.pair, qual: f.qual, clip: f.clip, lclip: f.lclip, tail: f.tail, start0: b.0, alen: b.1 - b.0, bc: f.bc, net: f.ind.as_ref().map_or(0, |x| x.net) }
 }
 
 /// the count maps a pattern goes into: mate level, merged fragments, unmerged pairs

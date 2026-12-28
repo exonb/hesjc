@@ -63,7 +63,7 @@ pub(super) mod junctions {
 
 pub(super) mod reads {
     use super::*;
-    use crate::indexer::sjc::{flags, pair, qual, ExKey, SpKey};
+    use crate::indexer::sjc::{flags, pair, qual, tail, ExKey, SpKey};
 
     columns! {
         SAMPLE Text "sample" "name of the file"
@@ -87,6 +87,10 @@ pub(super) mod reads {
         DUP Int "duplicate" "1: marked as a duplicate in the BAM file (empty: not recorded)"
         QCFAIL Int "qcfail" "1: marked as failing quality checks (empty: not recorded)"
         MAPQ Int "mapq" "mapping quality is at least 30, 10, 1 or 0 (empty: not recorded)"
+        CLIP_BEFORE Int "clip_before" "clipped bases before the alignment (empty: not recorded, or a merged pair)"
+        CLIP_AFTER Int "clip_after" "clipped bases after the alignment (empty: not recorded, or a merged pair)"
+        POLY_A Int "poly_a" "1: the soft clip after the alignment is a run of A (a '+' poly(A) tail; of a merged pair: of a mate) (empty: not recorded)"
+        POLY_T Int "poly_t" "1: the soft clip before the alignment is a run of T (a '-' poly(A) tail; of a merged pair: of a mate) (empty: not recorded)"
     }
 
     /// a pattern of either kind
@@ -96,15 +100,17 @@ pub(super) mod reads {
         j: Vec<(u32, u32)>,
         /// xs, ori, flags, pair, qual
         marks: [u8; 5],
+        /// clip, lclip, tail
+        clip: (u16, u16, u8),
         merged: bool,
         n: u32,
     }
 
     fn of_spliced((k, n): (SpKey, u32)) -> Read {
-        Read { start: k.start0(), end: k.end0(), marks: [k.xs, k.ori, k.flags, k.pair, k.qual], merged: k.merged(), j: k.j, n }
+        Read { start: k.start0(), end: k.end0(), marks: [k.xs, k.ori, k.flags, k.pair, k.qual], clip: (k.clip, k.lclip, k.tail), merged: k.merged(), j: k.j, n }
     }
     fn of_exon((k, n): (ExKey, u32)) -> Read {
-        Read { start: k.start0 as i64, end: k.end0(), marks: [0, k.ori, k.flags, k.pair, k.qual], merged: k.merged(), j: Vec::new(), n }
+        Read { start: k.start0 as i64, end: k.end0(), marks: [0, k.ori, k.flags, k.pair, k.qual], clip: (k.clip, k.lclip, k.tail), merged: k.merged(), j: Vec::new(), n }
     }
 
     pub(in crate::sql::tables) fn scan<'s>(x: &Ctx<'_, 's>, u: Unit, f: &mut Fold<'_, 's>) {
@@ -138,6 +144,10 @@ pub(super) mod reads {
                 DUP => known(s.qual_info, bit(ql, qual::DUP)),
                 QCFAIL => known(s.qual_info, bit(ql, qual::QCFAIL)),
                 MAPQ => known(s.qual_info, Val::Int([(qual::MAPQ_LT1, 0), (qual::MAPQ_LT10, 1), (qual::MAPQ_LT30, 10)].iter().find(|m| ql & m.0 != 0).map_or(30, |m| m.1))),
+                CLIP_BEFORE => known(s.clip_info && !r.merged, Val::Int(r.clip.1 as i64)),
+                CLIP_AFTER => known(s.clip_info && !r.merged, Val::Int(r.clip.0.saturating_sub(r.clip.1) as i64)),
+                POLY_A => known(s.clip_info, bit(r.clip.2, tail::A_RIGHT)),
+                POLY_T => known(s.clip_info, bit(r.clip.2, tail::T_LEFT)),
                 _ => unreachable!("a column of the table"),
             }
         };

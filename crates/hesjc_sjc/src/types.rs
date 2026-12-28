@@ -91,6 +91,15 @@ pub mod qual {
     }
 }
 
+/// Which side a clip is on and what it holds (`lclip`, `tail` of the keys; meaningful with `Sjc::clip_info`). Read on the reference:
+/// the poly(A) tail of a '+' transcript follows the alignment as A, that of a '-' one precedes it as T, whichever mate it is.
+pub mod tail {
+    /// the soft clip after the last aligned base is a run of A
+    pub const A_RIGHT: u8 = 1;
+    /// the soft clip before the first aligned base is a run of T
+    pub const T_LEFT: u8 = 2;
+}
+
 /// Index into `ScanStats::outcomes`; the first nine entries mirror rMATS' read outcomes and are computed for every record with
 /// the rMATS decision order (reporting only, nothing is dropped except unmapped records and unusable CIGARs).
 pub mod outcome {
@@ -156,6 +165,10 @@ pub struct SpKey {
     /// `qual::*` bits
     pub qual: u8,
     pub clip: u16,
+    /// clipped bases before the first aligned base (`clip - lclip` after the last); 0 on merged fragments
+    pub lclip: u16,
+    /// `tail::*` bits; of a merged fragment those of either mate
+    pub tail: u8,
     pub l: u32,
     pub r: u32,
     pub j: Vec<(u32, u32)>,
@@ -173,6 +186,9 @@ pub struct ExKey {
     pub pair: u8,
     pub qual: u8,
     pub clip: u16,
+    /// as in `SpKey`
+    pub lclip: u16,
+    pub tail: u8,
     pub start0: u32,
     pub alen: u32,
     pub bc: u32,
@@ -480,6 +496,8 @@ pub struct Sjc {
     pub qual_info: bool,
     /// the insertions / deletions of the reads were recorded (`Indel`); false: files upgraded from v6 or older, imports
     pub indel_info: bool,
+    /// the keys carry the clip side and the poly(A) marks (`lclip`, `tail`; v11 scans); false: they are 0
+    pub clip_info: bool,
     /// build number of the program that wrote the file (0 = unknown)
     pub build: u32,
     /// (agree, disagree) of `strand_counts`, from the header or counted at the scan; None = not known yet
@@ -526,9 +544,10 @@ pub struct CellMap {
 /// The magic of every `.sjc`: this prefix, then the version byte.
 pub const MAGIC_PREFIX: &[u8; 7] = b"RSJC\0\0\0";
 /// The format version written by this crate; it reads `DIRECT..=VERSION` (older files: `hesjc_upgrade`).
-pub const VERSION: u8 = 10;
+pub const VERSION: u8 = 11;
 /// The oldest version read as it is: v8 is v9 without the `qual` marks (their bits are 0, `qual_info` false); v10 codes the blocks
-/// anew (each says itself which layout it has) and holds the spliced pairs as links (`pairs.rs`).
+/// anew (each says itself which layout it has) and holds the spliced pairs as links (`pairs.rs`); v11 adds the clip side and
+/// the poly(A) marks to the blocks (a v10 block reads them as 0, `clip_info` false).
 pub const DIRECT: u8 = 8;
 
 /// The tables of a file, by their code in the block index.

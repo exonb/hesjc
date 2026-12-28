@@ -6,7 +6,7 @@
 //! is a fragment whose ends are the start of one mate and the end of the other: `Finder` takes mates whose union is
 //! the fragment, first those that no other fragment can use. Reads of one pattern are alike, so which of them it takes makes no difference.
 use crate::indexer::jcdb::fasta::Fasta;
-use crate::indexer::sjc::{flags, pair, qual, ExKey, Indel, LKey, RefRegions, Sjc, SpKey};
+use crate::indexer::sjc::{flags, pair, qual, tail, ExKey, Indel, LKey, RefRegions, Sjc, SpKey};
 use anyhow::{ensure, Context, Result};
 use he_hash::AHashMap;
 use hesjc_bam::record::{flag, CIGAR_D, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S};
@@ -55,6 +55,9 @@ struct Row {
     pair: u8,
     qual: u8,
     clip: u16,
+    /// clipped bases before the alignment (`SpKey::lclip`; of a file without clip sides: all of them on a '+' read, as before)
+    lclip: u16,
+    tail: u8,
     net: i16,
     ind: Option<Box<Indel>>,
 }
@@ -109,14 +112,15 @@ impl Plan {
 /// The patterns as rows, in the order `pair_links_of` counts them
 fn rows(s: &Sjc, r: u32) -> Plan {
     let mut p = Plan::default();
-    let blank = Row { s: 0, e: 0, b: (0, 0), n: 0, used: 0, alt: NONE, alt_at: 0, ori: 0, xs: 0, flags: 0, pair: 0, qual: 0, clip: 0, net: 0, ind: None };
+    let blank = Row { s: 0, e: 0, b: (0, 0), n: 0, used: 0, alt: NONE, alt_at: 0, ori: 0, xs: 0, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, net: 0, ind: None };
     let blank = || Row { ind: None, ..blank };
+    let lclip = |clip: u16, lclip: u16, ori: u8| if s.clip_info { lclip } else if ori == 1 { clip } else { 0 };
     for (k, n) in s.exon.iter_ref(r) {
         let b = (k.start0, k.end0() as u32);
-        p.row(&[b], Row { s: b.0, e: b.1, n, ori: k.ori, flags: k.flags, pair: k.pair, qual: k.qual, clip: k.clip, net: k.net, ..blank() });
+        p.row(&[b], Row { s: b.0, e: b.1, n, ori: k.ori, flags: k.flags, pair: k.pair, qual: k.qual, clip: k.clip, lclip: lclip(k.clip, k.lclip, k.ori), tail: k.tail, net: k.net, ..blank() });
     }
     for (k, n) in s.splice.iter_ref(r) {
-        p.row(&blocks_of(&k), Row { s: k.start0() as u32, e: k.end0() as u32, n, ori: k.ori, xs: k.xs, flags: k.flags, pair: k.pair, qual: k.qual, clip: k.clip, net: k.ind.as_ref().map_or(0, |i| i.net), ind: k.ind, ..blank() });
+        p.row(&blocks_of(&k), Row { s: k.start0() as u32, e: k.end0() as u32, n, ori: k.ori, xs: k.xs, flags: k.flags, pair: k.pair, qual: k.qual, clip: k.clip, lclip: lclip(k.clip, k.lclip, k.ori), tail: k.tail, net: k.ind.as_ref().map_or(0, |i| i.net), ind: k.ind, ..blank() });
     }
     p
 }
@@ -312,11 +316,11 @@ fn plan(s: &Sjc, r: u32, reg: Option<&RefRegions>) -> Result<(Plan, Done)> {
 }
 
 /// The CIGAR of a row. An insertion or deletion goes where the anchors of the junctions beside it say (`Indel::cut`), in an unspliced
-/// read to the middle; clipped bases to the end of the read.
+/// read to the middle; clipped bases to their side (`Row::lclip`).
 fn cigar(p: &Plan, x: &Row, out: &mut Vec<(u8, u32)>) {
     out.clear();
-    let clip = (x.clip > 0).then_some((CIGAR_S, x.clip as u32));
-    out.extend(clip.filter(|_| x.ori == 1));
+    let (cl, cr) = (x.lclip as u32, x.clip.saturating_sub(x.lclip) as u32);
+    out.extend((cl > 0).then_some((CIGAR_S, cl)));
     let b = p.of(x);
     for (i, &(s, e)) in b.iter().enumerate() {
         if i > 0 {
@@ -350,7 +354,7 @@ fn cigar(p: &Plan, x: &Row, out: &mut Vec<(u8, u32)>) {
         out.extend([(CIGAR_D, del), (CIGAR_I, ins)].into_iter().filter(|c| c.1 > 0));
         out.push((CIGAR_M, tail));
     }
-    out.extend(clip.filter(|_| x.ori != 1));
+    out.extend((cr > 0).then_some((CIGAR_S, cr)));
 }
 
 /// The FLAG of a read: the strand code read backwards (`hesjc_scan::ori_code`), a pair as a left mate forwards and a right one reverse
@@ -417,14 +421,16 @@ fn piece(p: &Plan, items: &[Item], r: u32, chrom: &str, paired: bool, fa: Option
     for it in items {
         let x = row(it.row);
         cigar(p, x, &mut cig);
-        // the bases of the genome under the read, N for what was inserted or clipped
+        // the bases of the genome under the read, N for what was inserted or clipped, A / T for a poly(A) clip
         seq.clear();
         if let Some(g) = &bases {
             let mut at = (x.s - lo) as usize;
-            for &(op, n) in &cig {
+            for (i, &(op, n)) in cig.iter().enumerate() {
                 let n = n as usize;
                 match op {
                     CIGAR_M => seq.extend(g[at..at + n].iter().map(|&b| code(b))),
+                    CIGAR_S if i == 0 && x.tail & tail::T_LEFT != 0 => seq.resize(seq.len() + n, 8),
+                    CIGAR_S if i + 1 == cig.len() && x.tail & tail::A_RIGHT != 0 => seq.resize(seq.len() + n, 1),
                     CIGAR_S | CIGAR_I => seq.resize(seq.len() + n, 15),
                     _ => {}
                 }

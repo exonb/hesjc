@@ -9,7 +9,16 @@ use anyhow::{bail, Context, Result};
 use std::fs::File;
 use std::sync::Arc;
 
-pub(crate) const MAGIC: [u8; 8] = *b"RSJC\0\0\0\x0a";
+/// The magic this build writes: `MAGIC_PREFIX`, then `VERSION`.
+pub(crate) const MAGIC: [u8; 8] = {
+    let mut m = [VERSION; 8];
+    let mut i = 0;
+    while i < 7 {
+        m[i] = MAGIC_PREFIX[i];
+        i += 1;
+    }
+    m
+};
 
 fn zz64(v: i64) -> u64 {
     ((v << 1) ^ (v >> 63)) as u64

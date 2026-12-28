@@ -21,6 +21,7 @@ struct Mate {
     xs: u8,
     flags: u8,
     qual: u8,
+    tail: u8,
     bc: u32,
     n: u32,
     /// its place in the tables of the reference: the unspliced patterns, then the spliced ones
@@ -38,11 +39,11 @@ impl Rows {
         let single = |f: u8| f & (flags::MERGED | flags::SECONDARY | flags::SUPPL) == 0;
         let (mut m, mut j) = (Vec::new(), Vec::new());
         for ((k, n), at) in ex.iter_ref(r).zip(0u32..).filter(|x| single(x.0 .0.flags)) {
-            m.push(Mate { s: k.start0, e: k.end0() as u32, j: 0, nj: 0, ori: k.ori, xs: 0, flags: k.flags, qual: k.qual, bc: k.bc, n, at });
+            m.push(Mate { s: k.start0, e: k.end0() as u32, j: 0, nj: 0, ori: k.ori, xs: 0, flags: k.flags, qual: k.qual, tail: k.tail, bc: k.bc, n, at });
         }
         let unspliced: u32 = ex.blocks().iter().filter(|b| b.ref_id == r).map(|b| b.n as u32).sum();
         for ((k, n), at) in sp.iter_ref(r).zip(unspliced..).filter(|x| single(x.0 .0.flags)) {
-            m.push(Mate { s: k.start0() as u32, e: k.end0() as u32, j: j.len() as u32, nj: k.j.len() as u32, ori: k.ori, xs: k.xs, flags: k.flags, qual: k.qual, bc: k.bc, n, at });
+            m.push(Mate { s: k.start0() as u32, e: k.end0() as u32, j: j.len() as u32, nj: k.j.len() as u32, ori: k.ori, xs: k.xs, flags: k.flags, qual: k.qual, tail: k.tail, bc: k.bc, n, at });
             j.extend_from_slice(&k.j);
         }
         // stable: rows of one place keep the order of their tables, so writer and reader number them alike
@@ -72,6 +73,8 @@ impl Rows {
             pair: 0,
             qual: a.qual | b.qual,
             clip: MERGED_CLIP,
+            lclip: 0,
+            tail: a.tail | b.tail,
             l,
             r,
             j,

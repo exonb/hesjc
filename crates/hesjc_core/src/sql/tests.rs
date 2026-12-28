@@ -24,11 +24,11 @@ fn sample(seed: u64) -> Sjc {
         m.iter()
             .map(|(&(ref_id, at, l, xs, flags), &c)| {
                 let j = if l % 3 == 0 { vec![(at, at + 500), (at + 560, at + 1000)] } else { vec![(at, at + 1000 * (1 + l % 2))] };
-                (SpKey { ref_id, ori: 0, xs, flags, pair: 0, qual: 0, clip, l, r: 61 - l, j, bc: 0, ind: None }, c)
+                (SpKey { ref_id, ori: 0, xs, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, l, r: 61 - l, j, bc: 0, ind: None }, c)
             })
             .collect()
     };
-    let ex = |m: &BTreeMap<_, u32>, clip| -> Vec<(ExKey, u32)> { m.iter().map(|(&(ref_id, start0, l, ori, flags), &c)| (ExKey { ref_id, ori, flags, pair: 0, qual: 0, clip, start0, alen: 40 + l, bc: 0, net: 0 }, c)).collect() };
+    let ex = |m: &BTreeMap<_, u32>, clip| -> Vec<(ExKey, u32)> { m.iter().map(|(&(ref_id, start0, l, ori, flags), &c)| (ExKey { ref_id, ori, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, start0, alen: 40 + l, bc: 0, net: 0 }, c)).collect() };
     let mut s = Sjc { refs: vec![("chr1".into(), 100_000), ("2".into(), 100_000)], ..Default::default() };
     s.set_tables(sp(&t[0], 0), ex(&t[1], 0), sp(&t[2], MERGED_CLIP), ex(&t[3], MERGED_CLIP));
     s

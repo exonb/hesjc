@@ -50,7 +50,8 @@ its users is kept: tables with a documented schema, an index, predicate push-dow
 - Every key also carries: orientation code, XS strand, eight flag bits (indel, multi-mapped, non-proper, merged,
   secondary, supplementary, clipped, inconsistent pair), pair bits (mate unmapped, mate on another reference — the
   featureCounts `-B` / `-C` cases), quality marks (duplicate, QC-fail, and MAPQ below 30 / 10 / 1, see §3.4), total
-  clipping, a barcode index (single cell), and per-junction indel detail.
+  clipping and how much of it is before the alignment, poly(A) marks (§3.7), a barcode index (single cell), and
+  per-junction indel detail.
 
 ### 3.2 Three counting levels
 
@@ -107,6 +108,18 @@ intron chain), so base coverage is stored exactly, without a separate track: it 
 policy (by default: fragment level, unique primary alignments, any strand). A separate track would fix one policy and
 hold again what the patterns already hold. The derived coverage is a piecewise-constant
 function with a cumulative integral (16 bytes a breakpoint), so sums and means over any interval are O(log n).
+
+### 3.7 Clips
+
+A clip is kept as its length on each side and one mark per side: the soft clip after the alignment is a run of A, the one
+before it a run of T. Read on the reference, that is the poly(A) tail of a '+' or of a '-' transcript, whichever mate shows
+it, so the reads that end in a tail mark the polyadenylation sites without a second pass over the BAM. A run is at least 6
+clipped bases of which, among the 20 next to the alignment, all but one in ten are the base. The side of a clip places
+unannotated splice sites, exon ends and fusion breakpoints: the clipped reads of such a place stop at one base on one side.
+Bases are not kept, so nothing else about a clip (adapter, foreign sequence) can be told later.
+
+Both go into one column over the clipped patterns only; most clips are plain and on one side, so the column is nearly
+constant and costs next to nothing. A merged fragment has no clip of its own and carries the tails of either mate.
 
 ## 4. File layout
 
@@ -239,10 +252,13 @@ sample whose BAM is gone runs from its stored file.
 
 ## 7. Versions
 
-- **File version** (magic byte, now 10): the layout.
+- **File version** (magic byte, now 11): the layout.
 - **Scan version**: part of the options fingerprint; a change makes stored scans stale.
 - **Build numbers**: each file records the build that wrote it and the oldest build that may read it; an older program
   refuses a newer file instead of misreading it, and never overwrites it.
+
+v11 adds the clip sides and the poly(A) marks (§3.7) as a column of the pattern blocks, which start with two 0 bytes. v10
+files are read as they are, both 0 and the header saying they were not recorded; a view that needs them asks for a rescan.
 
 v10 codes the blocks as in §4.1 and links the pairs (§5.1). Every block says which layout it has, so v8 and v9 files are
 read as they are, and a section added to one leaves its other blocks alone; `hesjc file upgrade` codes them anew, which

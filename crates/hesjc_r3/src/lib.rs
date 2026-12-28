@@ -439,7 +439,7 @@ pub fn sample__sjc(inp: &SampleIn) -> Result<(Sjc, Report)> {
                     b'-' => 2,
                     _ => 0,
                 };
-                let key = |flags: u8, clip: u16| SpKey { ref_id: rid as u32, ori: 0, xs, flags, pair: 0, qual: 0, clip, l, r, j: vec![(s, e)], bc: 0, ind: None };
+                let key = |flags: u8, clip: u16| SpKey { ref_id: rid as u32, ori: 0, xs, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, l, r, j: vec![(s, e)], bc: 0, ind: None };
                 match inp.level {
                     JunctionLevel::Mate => sp.push((key(0, 0), n)),
                     JunctionLevel::Fragment => {
@@ -455,7 +455,7 @@ pub fn sample__sjc(inp: &SampleIn) -> Result<(Sjc, Report)> {
             rep.cut = if inp.bigwigs.is_empty() { 0 } else { cut };
             let mut ex: Vec<(ExKey, u32)> = Vec::new();
             for (st, len, n) in runs__reads(&res, rl) {
-                ex.push((ExKey { ref_id: rid as u32, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, start0: st, alen: len, bc: 0, net: 0 }, n));
+                ex.push((ExKey { ref_id: rid as u32, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: st, alen: len, bc: 0, net: 0 }, n));
                 rep.exon_reads += n as u64;
             }
             // runs__reads may give the same (start, length) twice (a cohort cut and a new one): merge

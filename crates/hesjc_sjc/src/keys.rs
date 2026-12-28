@@ -1,8 +1,9 @@
 //! The pattern keys (`SpKey`, `ExKey`): their geometry, the canonical order of a table and the column layout of a block
 //! (`col.rs`: 1-2 bytes a pattern, no general-purpose compression). A block of v10 starts with a 0 byte, which no older block does
-//! (they start with the number of their flag tuples), so the blocks of both layouts are read, also side by side in one file.
+//! (they start with the number of their flag tuples, never 0); a block of v11 with two (v10 follows its 0 with that number). Blocks
+//! of every layout are read, also side by side in one file; v11 adds the clip side column.
 use crate::col::{get_col, put_col, put_varint};
-use crate::types::{flags, outcome, qual, Canon, Cur, ExKey, Indel, Rec, ScanStats, SpKey, Tab, TabBuilder, MERGED_CLIP};
+use crate::types::{flags, outcome, qual, tail, Canon, Cur, ExKey, Indel, Rec, ScanStats, SpKey, Tab, TabBuilder, MERGED_CLIP};
 use anyhow::{bail, Result};
 
 impl ScanStats {
@@ -95,9 +96,42 @@ fn sum_runs(v: &mut [u64], run: impl Fn(usize) -> bool) {
     }
 }
 
-/// The layout a block starts with (`put_block` writes the newest): v10 = a 0 byte.
-fn is_v10(b: &[u8]) -> bool {
-    b.first() == Some(&0)
+/// The layout of a block (`put_block` writes the newest): 9 (v8, v9), 10 (a 0 byte) or 11 (two), and where its columns start.
+fn layout(b: &[u8]) -> (u8, usize) {
+    match b {
+        [0, 0, ..] => (11, 2),
+        [0, ..] => (10, 1),
+        _ => (9, 0),
+    }
+}
+
+/// The clip side column (v11): of each clipped pattern where its clip is (0 all after the alignment, 1 all before, 2 + `lclip` on
+/// both sides) and its `tail` bits, as one value. Most clips are on one side and plain: about a bit a clipped pattern.
+fn side_code(clip: u16, lclip: u16, t: u8) -> u64 {
+    let at = match lclip {
+        0 => 0,
+        l if l == clip => 1,
+        l => 2 + l as u64,
+    };
+    at << 2 | (t & (tail::A_RIGHT | tail::T_LEFT)) as u64
+}
+fn side_of(clip: u16, v: u64) -> (u16, u8) {
+    let lclip = match v >> 2 {
+        0 => 0,
+        1 => clip,
+        l => (l - 2) as u16,
+    };
+    (lclip, (v & 3) as u8)
+}
+/// The sides of the clipped patterns (`clipped(i)`) of a block, of clip `clip[i]`, the others 0; all 0 in a block before v11.
+fn get_sides(r: &mut Cur, lay: u8, clip: &[u64], clipped: impl Fn(usize) -> bool) -> Result<Vec<(u16, u8)>> {
+    let n = clip.len();
+    if lay < 11 {
+        return Ok(vec![(0, 0); n]);
+    }
+    let k = (0..n).filter(|&i| clipped(i)).count();
+    let mut it = get_col(r, k)?.into_iter();
+    Ok((0..n).map(|i| if clipped(i) { it.next().map_or((0, 0), |v| side_of(clip[i] as u16, v)) } else { (0, 0) }).collect())
 }
 
 impl SpKey {
@@ -187,14 +221,14 @@ impl Canon for SpKey {
         self.ref_id
             .cmp(&b.ref_id)
             .then_with(|| self.j.cmp(&b.j))
-            .then_with(|| (self.ori, self.xs, self.flags, self.pair, self.qual, self.clip, self.l, self.r, self.bc).cmp(&(b.ori, b.xs, b.flags, b.pair, b.qual, b.clip, b.l, b.r, b.bc)))
+            .then_with(|| (self.ori, self.xs, self.flags, self.pair, self.qual, self.clip, self.l, self.r, self.lclip, self.tail, self.bc).cmp(&(b.ori, b.xs, b.flags, b.pair, b.qual, b.clip, b.l, b.r, b.lclip, b.tail, b.bc)))
             .then_with(|| self.ind.cmp(&b.ind))
     }
     fn lead(&self) -> (u32, u32) {
         (self.ref_id, self.j[0].0)
     }
     fn same_pattern(&self, b: &Self) -> bool {
-        (self.ref_id, self.ori, self.xs, self.flags, self.pair, self.qual, self.clip, self.l, self.r) == (b.ref_id, b.ori, b.xs, b.flags, b.pair, b.qual, b.clip, b.l, b.r) && self.j == b.j
+        (self.ref_id, self.ori, self.xs, self.flags, self.pair, self.qual, self.clip, self.l, self.r, self.lclip, self.tail) == (b.ref_id, b.ori, b.xs, b.flags, b.pair, b.qual, b.clip, b.l, b.r, b.lclip, b.tail) && self.j == b.j
     }
     fn bc_mut(&mut self) -> &mut u32 {
         &mut self.bc
@@ -203,13 +237,13 @@ impl Canon for SpKey {
 
 impl Canon for ExKey {
     fn canon(&self, b: &Self) -> std::cmp::Ordering {
-        (self.ref_id, self.start0, self.alen, self.ori, self.flags, self.pair, self.qual, self.clip, self.bc, self.net).cmp(&(b.ref_id, b.start0, b.alen, b.ori, b.flags, b.pair, b.qual, b.clip, b.bc, b.net))
+        (self.ref_id, self.start0, self.alen, self.ori, self.flags, self.pair, self.qual, self.clip, self.lclip, self.tail, self.bc, self.net).cmp(&(b.ref_id, b.start0, b.alen, b.ori, b.flags, b.pair, b.qual, b.clip, b.lclip, b.tail, b.bc, b.net))
     }
     fn lead(&self) -> (u32, u32) {
         (self.ref_id, self.start0)
     }
     fn same_pattern(&self, b: &Self) -> bool {
-        (self.ref_id, self.start0, self.alen, self.ori, self.flags, self.pair, self.qual, self.clip) == (b.ref_id, b.start0, b.alen, b.ori, b.flags, b.pair, b.qual, b.clip)
+        (self.ref_id, self.start0, self.alen, self.ori, self.flags, self.pair, self.qual, self.clip, self.lclip, self.tail) == (b.ref_id, b.start0, b.alen, b.ori, b.flags, b.pair, b.qual, b.clip, b.lclip, b.tail)
     }
     fn bc_mut(&mut self) -> &mut u32 {
         &mut self.bc
@@ -276,7 +310,7 @@ impl Rec for SpKey {
         (self.start0(), self.end0())
     }
     fn put_block(v: &[(SpKey, u32)], b: &mut Vec<u8>) {
-        b.push(0);
+        b.extend_from_slice(&[0, 0]);
         let (dict, idx) = combos(v.iter().map(|x| [x.0.ori, x.0.xs, x.0.flags, qual::pack(x.0.pair, x.0.qual)]));
         put_varint(b, dict.len() as u64);
         dict.iter().for_each(|c| b.extend_from_slice(c));
@@ -294,6 +328,7 @@ impl Rec for SpKey {
         let chain = |i: usize| same[i] == 1;
         put_split(b, &(0..v.len()).map(|i| if !chain(i) { idx[i] } else if idx[i] == idx[i - 1] { 0 } else { idx[i] + 1 }).collect::<Vec<_>>(), chain);
         put_split(b, &v.iter().map(|x| x.0.clip as u64).collect::<Vec<_>>(), |i| v[i].0.flags & flags::CLIPPED != 0);
+        put_col(b, &v.iter().filter(|x| x.0.flags & flags::CLIPPED != 0).map(|x| side_code(x.0.clip, x.0.lclip, x.0.tail)).collect::<Vec<_>>());
         // the first block ascends within a chain, tuple and clip: the step there, else its length
         let run = |i: usize| chain(i) && idx[i] == idx[i - 1] && v[i].0.clip == v[i - 1].0.clip;
         put_split(b, &(0..v.len()).map(|i| if run(i) { v[i].0.l.wrapping_sub(v[i - 1].0.l) as u64 } else { v[i].0.l as u64 }).collect::<Vec<_>>(), run);
@@ -315,10 +350,11 @@ impl Rec for SpKey {
         }
     }
     fn get_block(b: &[u8], n: usize, ref_id: u32, out: &mut Vec<(SpKey, u32)>) -> Result<()> {
-        if !is_v10(b) {
+        let (lay, at) = layout(b);
+        if lay == 9 {
             return crate::keys_v9::splice_block(b, n, ref_id, out);
         }
-        let mut r = Cur::new(&b[1..]);
+        let mut r = Cur::new(&b[at..]);
         let dict = get_dict::<4>(&mut r, n)?;
         let same = get_col(&mut r, n)?;
         if same.first().is_some_and(|&x| x != 0) {
@@ -346,6 +382,7 @@ impl Rec for SpKey {
         }
         known(&idx, dict.len())?;
         let clip = get_split(&mut r, n, |i| dict[idx[i] as usize][2] & flags::CLIPPED != 0)?;
+        let sides = get_sides(&mut r, lay, &clip, |i| dict[idx[i] as usize][2] & flags::CLIPPED != 0)?;
         (1..n).for_each(|i| run[i] &= clip[i] == clip[i - 1]);
         let mut l = get_split(&mut r, n, |i| run[i])?;
         sum_runs(&mut l, |i| run[i]);
@@ -410,7 +447,8 @@ impl Rec for SpKey {
             } else {
                 rr[i] as i64
             };
-            out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, l: l[i] as u32, r: r as u32, j: j.clone(), bc: bc[i] as u32, ind }, cnt[i] as u32));
+            let (lclip, tail) = sides[i];
+            out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, lclip, tail, l: l[i] as u32, r: r as u32, j: j.clone(), bc: bc[i] as u32, ind }, cnt[i] as u32));
         }
         Ok(())
     }
@@ -425,7 +463,7 @@ impl Rec for ExKey {
         (self.start0 as i64, self.end0())
     }
     fn put_block(v: &[(ExKey, u32)], b: &mut Vec<u8>) {
-        b.push(0);
+        b.extend_from_slice(&[0, 0]);
         let (dict, idx) = combos(v.iter().map(|x| [x.0.ori, x.0.flags, qual::pack(x.0.pair, x.0.qual)]));
         put_varint(b, dict.len() as u64);
         dict.iter().for_each(|c| b.extend_from_slice(c));
@@ -434,6 +472,7 @@ impl Rec for ExKey {
         let same = |i: usize| i > 0 && v[i].0.start0 == v[i - 1].0.start0;
         put_split(b, &idx, same);
         put_split(b, &v.iter().map(|x| x.0.clip as u64).collect::<Vec<_>>(), |i| v[i].0.flags & flags::CLIPPED != 0);
+        put_col(b, &v.iter().filter(|x| x.0.flags & flags::CLIPPED != 0).map(|x| side_code(x.0.clip, x.0.lclip, x.0.tail)).collect::<Vec<_>>());
         // the length: what is missing of the common read length (`common`); without one it ascends within a start: the step
         let len: Vec<i64> = v.iter().map(|x| x.0.total_len()).collect();
         let rl = common(&len);
@@ -451,10 +490,11 @@ impl Rec for ExKey {
         }
     }
     fn get_block(b: &[u8], n: usize, ref_id: u32, out: &mut Vec<(ExKey, u32)>) -> Result<()> {
-        if !is_v10(b) {
+        let (lay, at) = layout(b);
+        if lay == 9 {
             return crate::keys_v9::exon_block(b, n, ref_id, out);
         }
-        let mut r = Cur::new(&b[1..]);
+        let mut r = Cur::new(&b[at..]);
         let dict = get_dict::<3>(&mut r, n)?;
         let mut start0 = if n > 0 { r.varint()? as u32 } else { 0 };
         let step = get_col(&mut r, n.saturating_sub(1))?;
@@ -462,6 +502,7 @@ impl Rec for ExKey {
         let idx = get_split(&mut r, n, same)?;
         known(&idx, dict.len())?;
         let clip = get_split(&mut r, n, |i| dict[idx[i] as usize][1] & flags::CLIPPED != 0)?;
+        let sides = get_sides(&mut r, lay, &clip, |i| dict[idx[i] as usize][1] & flags::CLIPPED != 0)?;
         let rl = r.varint()? as i64;
         let alen = if rl > 0 {
             get_col(&mut r, n)?
@@ -476,14 +517,14 @@ impl Rec for ExKey {
             bail!("sjc: bad exon block");
         }
         let steps = std::iter::once(0).chain(step.iter().copied());
-        let it = idx.iter().zip(&clip).zip(&alen).zip(&cnt).zip(&bc).zip(&net).zip(steps);
-        out.extend(it.map(|((((((&i, &clip), &a), &cnt), &bc), &net), step)| {
+        let it = idx.iter().zip(&clip).zip(&alen).zip(&cnt).zip(&bc).zip(&net).zip(steps).zip(&sides);
+        out.extend(it.map(|(((((((&i, &clip), &a), &cnt), &bc), &net), step), &(lclip, tail))| {
             start0 = start0.wrapping_add(step as u32);
             let [ori, flags, pq] = dict[i as usize];
             let (pair, qual) = qual::unpack(pq);
             let (clip, net) = (clip as u16, unzz(net));
             let alen = if rl > 0 { (rl - unzz64(a) - if clip == MERGED_CLIP { 0 } else { clip as i64 } - net as i64) as u32 } else { a as u32 };
-            (ExKey { ref_id, ori, flags, pair, qual, clip, start0, alen, bc: bc as u32, net }, cnt as u32)
+            (ExKey { ref_id, ori, flags, pair, qual, clip, lclip, tail, start0, alen, bc: bc as u32, net }, cnt as u32)
         }));
         Ok(())
     }

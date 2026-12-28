@@ -188,6 +188,8 @@ pub(crate) fn pair_frag(a: &Frag, b: &Frag, incons: bool) -> Frag {
         pair: 0,
         qual: a.qual | b.qual,
         clip: MERGED_CLIP,
+        lclip: 0,
+        tail: a.tail | b.tail,
         blocks: Blocks::default(),
         bc: a.bc,
         ind: None,

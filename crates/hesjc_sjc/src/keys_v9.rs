@@ -87,7 +87,7 @@ pub(crate) fn splice_block(b: &[u8], n: usize, ref_id: u32, out: &mut Vec<(SpKey
         } else {
             None
         };
-        out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, l: l[i] as u32, r: rr[i] as u32, j: j.clone(), bc: bc[i] as u32, ind }, cnt[i] as u32));
+        out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, lclip: 0, tail: 0, l: l[i] as u32, r: rr[i] as u32, j: j.clone(), bc: bc[i] as u32, ind }, cnt[i] as u32));
     }
     Ok(())
 }
@@ -118,7 +118,7 @@ pub(crate) fn exon_block(b: &[u8], n: usize, ref_id: u32, out: &mut Vec<(ExKey, 
         }
         let (ori, flags, pq, clip) = *dict.get(idx[i] as usize).ok_or_else(|| anyhow!("sjc: bad flag index"))?;
         let (pair, qual) = qual::unpack(pq);
-        out.push((ExKey { ref_id, ori, flags, pair, qual, clip, start0, alen: alen[i] as u32, bc: bc[i] as u32, net: unzz(net[i]) }, cnt[i] as u32));
+        out.push((ExKey { ref_id, ori, flags, pair, qual, clip, lclip: 0, tail: 0, start0, alen: alen[i] as u32, bc: bc[i] as u32, net: unzz(net[i]) }, cnt[i] as u32));
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! One BAM record: its CIGAR into aligned blocks and indels, its flags and outcomes, then into the tables as a mate or held for
 //! its partner. [S-4, S-5]
 use crate::types::{Blocks, Frag, Local, ScanOpts};
-use hesjc_sjc::{flags, outcome, pair, qual, Indel, LKey};
+use hesjc_sjc::{flags, outcome, pair, qual, tail, Indel, LKey};
 use hesjc_bam::record::{flag, Aux, CIGAR_D, CIGAR_EQ, CIGAR_H, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S, CIGAR_X};
 use hesjc_bam::Record;
 use crate::{pair::*, tables::*};
@@ -36,14 +36,16 @@ pub fn ori_code(flag: u16) -> u8 {
     }
 }
 
-/// CIGAR -> (leading+trailing clip, has I/D, blocks); None when the CIGAR is not usable.
-pub(crate) fn parse_cigar(cig: &[(u8, u32)], pos: u32, blocks: &mut Vec<(u32, u32)>, cuts: &mut Vec<(u16, u16, i16)>) -> Option<(u32, bool, i16)> {
+/// CIGAR -> (leading+trailing clip, leading clip, has I/D, net indel bases), the blocks into `blocks`; None when the CIGAR is not
+/// usable.
+pub(crate) fn parse_cigar(cig: &[(u8, u32)], pos: u32, blocks: &mut Vec<(u32, u32)>, cuts: &mut Vec<(u16, u16, i16)>) -> Option<(u32, u32, bool, i16)> {
     let mut i = 0;
     let mut clip = 0u32;
     while i < cig.len() && (cig[i].0 == CIGAR_S || cig[i].0 == CIGAR_H) {
         clip += cig[i].1;
         i += 1;
     }
+    let lclip = clip;
     let mut j = cig.len();
     while j > i && (cig[j - 1].0 == CIGAR_S || cig[j - 1].0 == CIGAR_H) {
         clip += cig[j - 1].1;
@@ -116,7 +118,40 @@ pub(crate) fn parse_cigar(cig: &[(u8, u32)], pos: u32, blocks: &mut Vec<(u32, u3
     if !indel {
         cuts.clear();
     }
-    Some((clip, indel, net.clamp(i16::MIN as i32, i16::MAX as i32) as i16))
+    Some((clip, lclip, indel, net.clamp(i16::MIN as i32, i16::MAX as i32) as i16))
+}
+
+/// Shortest soft clip read as a poly(A) tail, and the bases next to the alignment that are looked at
+const TAIL_MIN: usize = 6;
+const TAIL_LOOK: usize = 20;
+
+/// The soft clip at the end of a CIGAR the iterator starts from (inside a hard clip there)
+fn soft_len<'a>(mut it: impl Iterator<Item = &'a (u8, u32)>) -> usize {
+    it.find(|x| x.0 != CIGAR_H).filter(|x| x.0 == CIGAR_S).map_or(0, |x| x.1 as usize)
+}
+
+/// The `tail` bits of a record: its soft clip after the alignment a run of A, before it a run of T (on the reference). Of the
+/// clipped bases next to the alignment, at most `TAIL_LOOK`, all but one in ten (at least one) are the base.
+fn tails(rec: &Record, cig: &[(u8, u32)]) -> u8 {
+    let (sl, sr) = (soft_len(cig.iter()), soft_len(cig.iter().rev()));
+    // a run of `code` (4-bit BAM base) over read positions `at`
+    let run = |at: &mut dyn Iterator<Item = usize>, code: u8| {
+        let (mut k, mut hit) = (0usize, 0usize);
+        for i in at {
+            k += 1;
+            hit += (rec.base4(i) == code) as usize;
+        }
+        k >= TAIL_MIN && k - hit <= (k / 10).max(1)
+    };
+    let n = rec.l_seq();
+    let mut t = 0;
+    if sr >= TAIL_MIN && sr <= n && run(&mut (n - sr..n).take(TAIL_LOOK), 1) {
+        t |= tail::A_RIGHT;
+    }
+    if sl >= TAIL_MIN && sl <= n && run(&mut (0..sl).rev().take(TAIL_LOOK), 8) {
+        t |= tail::T_LEFT;
+    }
+    t
 }
 
 /// The read has one place, and the strand of its transcript (0 none, 1 '+', 2 '-'), as minimap2 tells them: `NH` when there, else
@@ -172,7 +207,7 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
     lc.cig.clear();
     lc.cig.extend(rec.cigar());
     let pos = rec.pos().max(0) as u32;
-    let (clip, indel, net) = match parse_cigar(&lc.cig, pos, &mut lc.blocks, &mut lc.cuts) {
+    let (clip, lclip, indel, net) = match parse_cigar(&lc.cig, pos, &mut lc.blocks, &mut lc.cuts) {
         Some(x) => x,
         None => {
             lc.stats.outcomes[outcome::NOT_EXPECTED_CIGAR] += 1;
@@ -251,6 +286,8 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
         pair: pb,
         qual: qb,
         clip: clip.min((u16::MAX - 1) as u32) as u16,
+        lclip: lclip.min((u16::MAX - 1) as u32) as u16,
+        tail: if clip > 0 { tails(&rec, &lc.cig) } else { 0 },
         blocks: Blocks::from(&lc.blocks[..]),
         bc: 0,
         ind: if indel { Some(Box::new(Indel { net, cut: lc.cuts.clone() })) } else { None },

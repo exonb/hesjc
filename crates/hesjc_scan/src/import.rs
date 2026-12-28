@@ -64,7 +64,7 @@ pub fn import_counts(path: &Path) -> Result<Sjc> {
                     "-" => 2,
                     _ => 0,
                 };
-                let k = SpKey { ref_id: ref_of(t[1])?, ori: 0, xs, flags: 0, pair: 0, qual: 0, clip: 0, l, r: rl - l, j: vec![(js, je)], bc: 0, ind: None };
+                let k = SpKey { ref_id: ref_of(t[1])?, ori: 0, xs, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l, r: rl - l, j: vec![(js, je)], bc: 0, ind: None };
                 let e = sp.entry(k).or_insert(0);
                 *e = e.saturating_add(c);
                 n_reads += c as u64;
@@ -78,7 +78,7 @@ pub fn import_counts(path: &Path) -> Result<Sjc> {
                 if c == 0 {
                     continue;
                 }
-                let k = ExKey { ref_id: ref_of(t[1])?, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, start0: st, alen: rl, bc: 0, net: 0 };
+                let k = ExKey { ref_id: ref_of(t[1])?, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: st, alen: rl, bc: 0, net: 0 };
                 let e = ex.entry(k).or_insert(0);
                 *e = e.saturating_add(c);
                 n_reads += c as u64;
@@ -109,7 +109,7 @@ pub fn import_counts(path: &Path) -> Result<Sjc> {
         let rid = runs[i].0;
         let v: Vec<(u32, u32, u32)> = runs[i..k].iter().map(|x| (x.1, x.2, x.3)).collect();
         for (st, len, c) in runs__reads(&v, rl) {
-            let e = ex.entry(ExKey { ref_id: rid, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, start0: st, alen: len, bc: 0, net: 0 }).or_insert(0);
+            let e = ex.entry(ExKey { ref_id: rid, ori: 0, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: st, alen: len, bc: 0, net: 0 }).or_insert(0);
             *e = e.saturating_add(c);
             n_reads += c as u64;
         }

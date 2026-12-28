@@ -96,8 +96,8 @@ impl Sjc {
         put_varint(&mut h, agree);
         put_varint(&mut h, dis);
         // bit 0: the `pair` bits are meaningful; bit 1: barcodes (`.ssjc`, `BcMeta` follows); bit 2: indels recorded; bit 3: the
-        // `qual` marks are meaningful (v9); bit 4: the barcodes are a table; bit 5: long reads
-        put_varint(&mut h, self.pair_info as u64 | (self.bc.is_some() as u64) << 1 | (self.indel_info as u64) << 2 | (self.qual_info as u64) << 3 | (self.bc.is_some() as u64) << 4 | (self.long as u64) << 5);
+        // `qual` marks are meaningful (v9); bit 4: the barcodes are a table; bit 5: long reads; bit 6: clip sides and poly(A) marks (v11)
+        put_varint(&mut h, self.pair_info as u64 | (self.bc.is_some() as u64) << 1 | (self.indel_info as u64) << 2 | (self.qual_info as u64) << 3 | (self.bc.is_some() as u64) << 4 | (self.long as u64) << 5 | (self.clip_info as u64) << 6);
         // build that wrote the file and the oldest build that can read it (see build_info)
         put_varint(&mut h, hesjc_util::build_info::build() as u64);
         use hesjc_util::build_info::{SJC_FORMAT_BUILD, SSJC_ALLELE_BUILD, SSJC_FORMAT_BUILD};
@@ -131,6 +131,7 @@ impl Sjc {
         s.indel_info = lay & 4 != 0;
         s.qual_info = lay & 8 != 0;
         s.long = lay & 32 != 0;
+        s.clip_info = lay & 64 != 0;
         s.build = r.varint()? as u32;
         let min_reader = r.varint()? as u32;
         if check {

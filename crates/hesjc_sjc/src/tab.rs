@@ -413,7 +413,7 @@ mod tests {
     use crate::types::{ExKey, SpKey};
 
     fn ex(r: u32, s: u32, c: u32) -> (ExKey, u32) {
-        (ExKey { ref_id: r, ori: 1, flags: (s % 3) as u8, pair: 0, qual: 0, clip: 0, start0: s, alen: 100 + s % 7, bc: 0, net: 0 }, c)
+        (ExKey { ref_id: r, ori: 1, flags: (s % 3) as u8, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: s, alen: 100 + s % 7, bc: 0, net: 0 }, c)
     }
 
     #[test]

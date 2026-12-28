@@ -335,8 +335,8 @@ impl Sjc {
         for i in 0..outcome::N {
             s.push_str(&format!("  {:<36} {}\n", outcome::NAMES[i], self.stats.outcomes[i]));
         }
-        let sp = |t: &Tab<SpKey>| marks(t, |k| (k.flags, k.pair, k.qual));
-        let ex = |t: &Tab<ExKey>| marks(t, |k| (k.flags, k.pair, k.qual));
+        let sp = |t: &Tab<SpKey>| marks(t, |k| (k.flags, k.pair, k.qual, side(k.clip, k.lclip, k.tail)));
+        let ex = |t: &Tab<ExKey>| marks(t, |k| (k.flags, k.pair, k.qual, side(k.clip, k.lclip, k.tail)));
         let (m, me) = (sp(&self.splice), ex(&self.exon));
         s.push_str(&format!("mate level: splice patterns={} (alignments={})  exon patterns={} (alignments={})\n", self.splice.len(), m[ALL], self.exon.len(), me[ALL]));
         s.push_str(&format!("fragments : splice patterns={} (fragments={})  exon patterns={} (fragments={})\n", self.fsplice.len(), sp(&self.fsplice)[ALL], self.fexon.len(), ex(&self.fexon)[ALL]));
@@ -367,6 +367,18 @@ impl Sjc {
             both(QUAL + 4),
             both(ALL)
         ));
+        s.push_str(&if self.clip_info {
+            format!(
+                "clip sides: clipped before={} after={} poly(A) after={} poly(T) before={} of {} mate-level alignments\n",
+                both(SIDE),
+                both(SIDE + 1),
+                both(SIDE + 2),
+                both(SIDE + 3),
+                both(ALL)
+            )
+        } else {
+            "clip sides: not recorded, rescan\n".to_string()
+        });
         s.push_str(&format!("spliced alignments by flag: indel={} multi={} nonproper={} merged={} secondary={} suppl={} clipped={}\n", m[0], m[1], m[2], m[3], m[4], m[5], m[6]));
         if !self.meta.is_empty() {
             s.push_str("metadata:\n");
@@ -380,13 +392,22 @@ impl Sjc {
 const PAIR: usize = 8;
 const QUAL: usize = 10;
 const ALL: usize = 15;
+const SIDE: usize = 16;
 
-fn marks<K: Rec>(t: &Tab<K>, of: impl Fn(&K) -> (u8, u8, u8) + Sync + Send) -> [u64; 16] {
+/// clipped before, clipped after, `tail` bits (slots `SIDE..`); none of a merged fragment's
+fn side(clip: u16, lclip: u16, tail: u8) -> u8 {
+    if clip == crate::types::MERGED_CLIP {
+        return 0;
+    }
+    (lclip > 0) as u8 | ((clip > lclip) as u8) << 1 | tail << 2
+}
+
+fn marks<K: Rec>(t: &Tab<K>, of: impl Fn(&K) -> (u8, u8, u8, u8) + Sync + Send) -> [u64; 20] {
     t.par_fold(
-        || [0u64; 16],
+        || [0u64; 20],
         |a, k, c| {
-            let (f, p, q) = of(k);
-            let bits = f as u32 | ((p & 3) as u32) << PAIR | ((q & 31) as u32) << QUAL | 1 << ALL;
+            let (f, p, q, sd) = of(k);
+            let bits = f as u32 | ((p & 3) as u32) << PAIR | ((q & 31) as u32) << QUAL | 1 << ALL | ((sd & 15) as u32) << SIDE;
             a.iter_mut().enumerate().for_each(|(i, n)| *n += (bits >> i & 1) as u64 * c as u64);
         },
         |mut a, b| {

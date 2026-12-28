@@ -189,6 +189,7 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
         pair_info: true,
         qual_info: true,
         indel_info: true,
+        clip_info: true,
         fpair_info: mode.pairs || opts.records_molecules(),
         refs,
         stats,

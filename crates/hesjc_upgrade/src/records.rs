@@ -33,7 +33,7 @@ pub fn sp(r: &mut Cur, st: &mut (u32, u32), lay: u8, bc: bool) -> Result<(SpKey,
         prev_je = je;
     }
     let bc = if bc { r.varint()? as u32 } else { 0 };
-    Ok((SpKey { ref_id, ori, xs, flags, pair, qual: 0, clip, l, r: rr, j, bc, ind: None }, cnt))
+    Ok((SpKey { ref_id, ori, xs, flags, pair, qual: 0, clip, lclip: 0, tail: 0, l, r: rr, j, bc, ind: None }, cnt))
 }
 
 pub fn ex(r: &mut Cur, st: &mut (u32, u32), lay: u8, bc: bool) -> Result<(ExKey, u32)> {
@@ -50,7 +50,7 @@ pub fn ex(r: &mut Cur, st: &mut (u32, u32), lay: u8, bc: bool) -> Result<(ExKey,
     let cnt = r.varint()? as u32;
     st.1 = start0;
     let bc = if bc { r.varint()? as u32 } else { 0 };
-    Ok((ExKey { ref_id, ori, flags, pair, qual: 0, clip, start0, alen, bc, net: 0 }, cnt))
+    Ok((ExKey { ref_id, ori, flags, pair, qual: 0, clip, lclip: 0, tail: 0, start0, alen, bc, net: 0 }, cnt))
 }
 
 /// `n` records of a table read one after the other into a table

@@ -353,13 +353,13 @@ mod tests {
     use super::*;
 
     fn sp(js: u32, l: u32, c: u32) -> (SpKey, u32) {
-        (SpKey { ref_id: 0, ori: 2, xs: 1, flags: 0, pair: 0, qual: 0, clip: 0, l, r: 40, j: vec![(js, js + 100), (js + 150, js + 300)], bc: 0, ind: None }, c)
+        (SpKey { ref_id: 0, ori: 2, xs: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l, r: 40, j: vec![(js, js + 100), (js + 150, js + 300)], bc: 0, ind: None }, c)
     }
 
     #[test]
     fn reads_of_the_tables() {
         let mut s = Sjc { sample: "S".into(), long: true, refs: vec![("chr1".into(), 5000)], ..Default::default() };
-        let ex = ExKey { ref_id: 0, ori: 2, flags: 0, pair: 0, qual: 0, clip: 0, start0: 960, alen: 40, bc: 0, net: 0 };
+        let ex = ExKey { ref_id: 0, ori: 2, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: 960, alen: 40, bc: 0, net: 0 };
         s.set_tables(vec![sp(1000, 10, 1), sp(1000, 50, 2)], vec![(ex, 4)], vec![], vec![]);
         let r = Reads::of(&s).unwrap();
         // one chain, its two pairs of ends; the short left flank is not clean
