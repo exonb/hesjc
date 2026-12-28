@@ -177,43 +177,91 @@ pub fn shape_of_sjcs(db: &JcDb, sjcs: &[&Sjc], lib: crate::indexer::sjc::LibType
 
 /// The position model of the samples from their exon parts (`samples[s][piece]`: the piece coverage of sample s)
 pub fn position_shape(pieces: &Pieces, samples: &[&[f32]], read_len: f64) -> PosShape {
-    let core = genes_of(pieces, samples, read_len, true);
-    let genes = if core.len() >= MIN_CORE_GENES { core } else { genes_of(pieces, samples, read_len, false) };
-    fit_position_shape(&genes, samples.len())
+    let f = frame_parts(pieces, samples, read_len);
+    fit_position_shape(&frame_points(pieces, &f.0, &f.1, samples, read_len), samples.len())
 }
 
-/// The fit's points per gene (t, [sample] log2 value less its mean over the samples): constitutive exon parts only (`core`) or all
-fn genes_of(pieces: &Pieces, samples: &[&[f32]], read_len: f64, core: bool) -> Vec<(Vec<f64>, Vec<Vec<f64>>)> {
-    let ns = samples.len();
+/// A fixed frame of the position model: the exon parts of a fit and each part's mean log2 depth over the samples that made it, and
+/// the turning point. A sample's shape in the frame is its own fit against these means (`frame_slopes`), the same whatever samples
+/// are counted with it: the shapes of samples counted at different times (a library growing study by study) stay comparable.
+#[derive(Clone, Debug, Default)]
+pub struct ShapeFrame {
+    /// piece indices, by gene
+    pub parts: Vec<u32>,
+    pub mean: Vec<f64>,
+    pub b: f64,
+}
+
+/// The frame of the samples (their position model's parts, means and turning point)
+pub fn shape_frame(pieces: &Pieces, samples: &[&[f32]], read_len: f64) -> ShapeFrame {
+    let (parts, mean) = frame_parts(pieces, samples, read_len);
+    let b = fit_position_shape(&frame_points(pieces, &parts, &mean, samples, read_len), samples.len()).b;
+    ShapeFrame { parts, mean, b }
+}
+
+/// slope a of every sample in the frame `f`
+pub fn frame_slopes(pieces: &Pieces, f: &ShapeFrame, samples: &[&[f32]], read_len: f64) -> Vec<f64> {
+    he_stats::posfix::fit_shape_knots(&frame_points(pieces, &f.parts, &f.mean, samples, read_len), samples.len(), &[f.b]).beta.iter().map(|x| x.0).collect()
+}
+
+fn log_depth(p: &Piece, x: f32, read_len: f64) -> f64 {
+    (x as f64 * read_len / (p.end - p.start) as f64 + 1.0).log2()
+}
+
+/// The parts of the fit (constitutive exon parts, else every exon part when they give too few genes) with their mean log2 depth
+fn frame_parts(pieces: &Pieces, samples: &[&[f32]], read_len: f64) -> (Vec<u32>, Vec<f64>) {
+    let core = frame_parts_of(pieces, samples, read_len, true);
+    if core.2 >= MIN_CORE_GENES {
+        return (core.0, core.1);
+    }
+    let all = frame_parts_of(pieces, samples, read_len, false);
+    (all.0, all.1)
+}
+
+/// the parts (by gene) of `MIN_LEN` bases or more with a mean depth of `MIN_DEPTH`, genes with `MIN_PARTS` of them; their means, genes
+fn frame_parts_of(pieces: &Pieces, samples: &[&[f32]], read_len: f64, core: bool) -> (Vec<u32>, Vec<f64>, usize) {
+    let ns = samples.len() as f64;
     let mut by_gene: AHashMap<usize, Vec<usize>> = AHashMap::new();
     for (k, p) in pieces.list.iter().enumerate() {
         if p.exonic && (p.core || !core) && p.end - p.start >= MIN_LEN {
             by_gene.entry(p.gene).or_default().push(k);
         }
     }
-    let mut genes: Vec<(Vec<f64>, Vec<Vec<f64>>)> = Vec::new();
     let mut keys: Vec<usize> = by_gene.keys().copied().collect();
     keys.sort_unstable();
+    let (mut parts, mut mean, mut ng) = (Vec::new(), Vec::new(), 0);
     for gi in keys {
-        let mut t = Vec::new();
-        let mut y: Vec<Vec<f64>> = vec![Vec::new(); ns];
-        for &k in &by_gene[&gi] {
-            let p = &pieces.list[k];
-            let len = (p.end - p.start) as f64;
-            let d: Vec<f64> = samples.iter().map(|s| s[k] as f64 * read_len / len).collect();
-            if d.iter().sum::<f64>() / (ns as f64) < MIN_DEPTH {
-                continue;
-            }
-            let v: Vec<f64> = d.iter().map(|x| (x + 1.0).log2()).collect();
-            let m = v.iter().sum::<f64>() / ns as f64;
-            t.push(p.t);
-            for (s, x) in v.iter().enumerate() {
-                y[s].push(x - m);
+        let kept: Vec<(u32, f64)> = by_gene[&gi]
+            .iter()
+            .filter_map(|&k| {
+                let p = &pieces.list[k];
+                let len = (p.end - p.start) as f64;
+                let d: f64 = samples.iter().map(|s| s[k] as f64 * read_len / len).sum::<f64>() / ns;
+                (d >= MIN_DEPTH).then(|| (k as u32, (samples.iter().map(|s| log_depth(p, s[k], read_len)).sum::<f64>() / ns)))
+            })
+            .collect();
+        if kept.len() >= MIN_PARTS {
+            ng += 1;
+            for (k, m) in kept {
+                parts.push(k);
+                mean.push(m);
             }
         }
-        if t.len() >= MIN_PARTS {
-            genes.push((t, y));
-        }
+    }
+    (parts, mean, ng)
+}
+
+/// The fit's points per gene (t, [sample] log2 value less the part's mean) of the parts `parts` (by gene)
+fn frame_points(pieces: &Pieces, parts: &[u32], mean: &[f64], samples: &[&[f32]], read_len: f64) -> Vec<(Vec<f64>, Vec<Vec<f64>>)> {
+    let mut genes: Vec<(Vec<f64>, Vec<Vec<f64>>)> = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let g = pieces.list[parts[i] as usize].gene;
+        let j = (i..parts.len()).find(|&j| pieces.list[parts[j] as usize].gene != g).unwrap_or(parts.len());
+        let t: Vec<f64> = parts[i..j].iter().map(|&k| pieces.list[k as usize].t).collect();
+        let y: Vec<Vec<f64>> = samples.iter().map(|s| (i..j).map(|q| { let p = &pieces.list[parts[q] as usize]; log_depth(p, s[parts[q] as usize], read_len) - mean[q] }).collect()).collect();
+        genes.push((t, y));
+        i = j;
     }
     genes
 }
