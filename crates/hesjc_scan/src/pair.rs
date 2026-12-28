@@ -1,6 +1,6 @@
 //! Mate pairs: merged into one fragment when they overlap and agree, else (with the pair section) once as the union of their
 //! blocks. [S-M1 - S-M3]
-use crate::types::{AsmStage, Frag, Loose, MateKey, Mode, Mol, MolKey, Pairer, Part, Tables};
+use crate::types::{AsmStage, Blocks, Frag, Loose, MateKey, Mode, Mol, MolKey, Pairer, Part, Tables};
 use he_hash::AHashMap;
 use hesjc_sjc::{flags, outcome, ScanStats, MERGED_CLIP};
 use crate::tables::*;
@@ -89,7 +89,7 @@ fn take_mols(p: &mut Pairer, start: (u32, u32), v: Vec<(MolKey, Frag)>) -> Optio
             Some(m) if f.blocks[0].0 <= m.end.saturating_add(MOL_GAP) => {
                 m.end = m.end.max(end);
                 if !long {
-                    let blocks = union_blocks(&m.f.blocks, &f.blocks);
+                    let blocks = union(&m.f.blocks, &f.blocks);
                     m.f = Frag { blocks, ..pair_frag(&m.f, &f, false) };
                 } else if size(&f) > size(&m.f) {
                     m.f = f;
@@ -132,7 +132,11 @@ pub(crate) fn pair_finish(p: &mut Pairer) {
 
 /// The blocks of two mates (each sorted) as one sorted list, overlapping or touching blocks joined.
 pub fn union_blocks(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::with_capacity(a.len() + b.len());
+    union(a, b).to_vec()
+}
+
+fn union(a: &[(u32, u32)], b: &[(u32, u32)]) -> Blocks {
+    let mut out = Blocks::with_capacity(a.len() + b.len());
     let (mut i, mut j) = (0, 0);
     while i < a.len() || j < b.len() {
         let x = if j == b.len() || (i < a.len() && a[i] <= b[j]) {
@@ -162,11 +166,11 @@ fn covers(a: &[(u32, u32)], b: &[(u32, u32)]) -> bool {
 
 /// Union of the blocks of two mates; None when they contradict each other or do not form a
 /// connected fragment (every gap of the union has to be a junction of one of the mates).
-pub fn merge_blocks(a: &[(u32, u32)], b: &[(u32, u32)]) -> Option<Vec<(u32, u32)>> {
+pub fn merge_blocks(a: &[(u32, u32)], b: &[(u32, u32)]) -> Option<Blocks> {
     if contradict(a, b) {
         return None;
     }
-    let out = union_blocks(a, b);
+    let out = union(a, b);
     if gaps(&out).any(|g| !gaps(a).any(|x| x == g) && !gaps(b).any(|x| x == g)) {
         return None;
     }
@@ -184,7 +188,7 @@ pub(crate) fn pair_frag(a: &Frag, b: &Frag, incons: bool) -> Frag {
         pair: 0,
         qual: a.qual | b.qual,
         clip: MERGED_CLIP,
-        blocks: Vec::new(),
+        blocks: Blocks::default(),
         bc: a.bc,
         ind: None,
     }
@@ -220,7 +224,7 @@ pub(crate) fn resolve_pair(t: &mut Tables, stats: &mut ScanStats, a: &Frag, b: &
     }
     let incons = same_ref && (contradict(&a.blocks, &b.blocks) || (nj(&a.blocks) >= 2 && nj(&b.blocks) >= 2));
     if mode.pairs && same_ref {
-        add(t, PAIRS, &pair_frag(a, b, incons), &union_blocks(&a.blocks, &b.blocks), 0);
+        add(t, PAIRS, &pair_frag(a, b, incons), &union(&a.blocks, &b.blocks), 0);
     }
     let or = if resolved && incons { flags::INCONS } else { 0 };
     add_mate_as(t, a, or, mode);

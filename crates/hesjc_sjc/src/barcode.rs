@@ -10,7 +10,7 @@ use crate::types::{BcCode, BcForm, BcIds, BcList, BcLookup, Barcodes, Cur, Rec, 
 use anyhow::{bail, ensure, Context, Result};
 use he_hash::{Interner, StrCol};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 /// first code words stay below this, so that they fit the signed positions of a block index
 const WORD_MAX: u64 = 1 << 62;
@@ -267,20 +267,23 @@ impl BcList {
 
 impl BcIds {
     pub fn new(list: Option<Arc<BcList>>) -> BcIds {
-        list.map_or_else(|| BcIds::Open(Mutex::new(Interner::new())), BcIds::List)
+        list.map_or_else(|| BcIds::Open(RwLock::new(Interner::new())), BcIds::List)
     }
     /// The ids are final (a list): nothing is renumbered at the end.
     pub fn is_final(&self) -> bool {
         matches!(self, BcIds::List(_))
     }
-    /// The id of a read's barcode, 0 = not on the list. `cache`: the calling worker's own (open ids are behind a lock).
+    /// The id of a read's barcode, 0 = not on the list. `cache`: the calling worker's own; open ids missing from it are looked up
+    /// under the shared lock, and only a new barcode takes the lock exclusively.
     pub fn id(&self, s: &[u8], cache: &mut he_hash::AHashMap<Vec<u8>, u32>) -> u32 {
         match self {
             BcIds::List(l) => l.lookup.id(s),
             BcIds::Open(m) => match cache.get(s) {
                 Some(&i) => i,
                 None => {
-                    let i = m.lock().unwrap().intern(&String::from_utf8_lossy(s)) + 1;
+                    let s8 = String::from_utf8_lossy(s);
+                    let known = m.read().unwrap().id(&s8);
+                    let i = known.unwrap_or_else(|| m.write().unwrap().intern(&s8)) + 1;
                     if cache.len() >= 1 << 18 {
                         cache.clear();
                     }
@@ -296,7 +299,7 @@ impl BcIds {
         match self {
             BcIds::List(l) => Ok((l.barcodes.clone(), None)),
             BcIds::Open(m) => {
-                let col = std::mem::take(&mut *m.lock().unwrap()).into_col();
+                let col = std::mem::take(&mut *m.write().unwrap()).into_col();
                 let mut ord: Vec<u32> = (0..col.len() as u32).collect();
                 ord.sort_unstable_by(|&a, &b| col[a as usize].cmp(&col[b as usize]));
                 let mut remap = vec![0u32; col.len() + 1];

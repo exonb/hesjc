@@ -156,6 +156,79 @@ pub struct BcOpts {
     pub umi_dedup: bool,
 }
 
+/// Blocks an alignment holds without a heap allocation (nearly every short read).
+pub const BLOCKS_INLINE: usize = 4;
+
+/// The aligned blocks of an alignment, sorted, 0-based half-open: up to `BLOCKS_INLINE` in the value itself, so a record costs no
+/// allocation; a longer chain spills to the heap. Read as a slice.
+#[derive(Clone, Debug)]
+pub enum Blocks {
+    Inline(u8, [(u32, u32); BLOCKS_INLINE]),
+    Heap(Vec<(u32, u32)>),
+}
+
+impl Default for Blocks {
+    fn default() -> Self {
+        Blocks::Inline(0, [(0, 0); BLOCKS_INLINE])
+    }
+}
+
+impl Blocks {
+    pub fn with_capacity(n: usize) -> Blocks {
+        if n <= BLOCKS_INLINE {
+            Blocks::default()
+        } else {
+            Blocks::Heap(Vec::with_capacity(n))
+        }
+    }
+    pub fn push(&mut self, x: (u32, u32)) {
+        match self {
+            Blocks::Inline(n, a) if (*n as usize) < BLOCKS_INLINE => {
+                a[*n as usize] = x;
+                *n += 1;
+            }
+            Blocks::Inline(_, a) => {
+                let mut v = Vec::with_capacity(2 * BLOCKS_INLINE);
+                v.extend_from_slice(a);
+                v.push(x);
+                *self = Blocks::Heap(v);
+            }
+            Blocks::Heap(v) => v.push(x),
+        }
+    }
+}
+
+impl From<&[(u32, u32)]> for Blocks {
+    fn from(s: &[(u32, u32)]) -> Blocks {
+        if s.len() <= BLOCKS_INLINE {
+            let mut a = [(0, 0); BLOCKS_INLINE];
+            a[..s.len()].copy_from_slice(s);
+            Blocks::Inline(s.len() as u8, a)
+        } else {
+            Blocks::Heap(s.to_vec())
+        }
+    }
+}
+
+impl std::ops::Deref for Blocks {
+    type Target = [(u32, u32)];
+    fn deref(&self) -> &[(u32, u32)] {
+        match self {
+            Blocks::Inline(n, a) => &a[..*n as usize],
+            Blocks::Heap(v) => v,
+        }
+    }
+}
+
+impl std::ops::DerefMut for Blocks {
+    fn deref_mut(&mut self) -> &mut [(u32, u32)] {
+        match self {
+            Blocks::Inline(n, a) => &mut a[..*n as usize],
+            Blocks::Heap(v) => v,
+        }
+    }
+}
+
 /// Aligned part of one mate waiting for (or left without) its partner.
 #[derive(Clone, Debug)]
 pub struct Frag {
@@ -168,7 +241,7 @@ pub struct Frag {
     /// `qual::*` marks
     pub qual: u8,
     pub clip: u16,
-    pub blocks: Vec<(u32, u32)>,
+    pub blocks: Blocks,
     /// barcode id (`BcIds`), 0 = none
     pub bc: u32,
     /// the read's insertions / deletions (`format::Indel`; None without any, and on merged fragments)

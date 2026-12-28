@@ -1,6 +1,6 @@
 //! One BAM record: its CIGAR into aligned blocks and indels, its flags and outcomes, then into the tables as a mate or held for
 //! its partner. [S-4, S-5]
-use crate::types::{Frag, Local, ScanOpts};
+use crate::types::{Blocks, Frag, Local, ScanOpts};
 use hesjc_sjc::{flags, outcome, pair, qual, Indel, LKey};
 use hesjc_bam::record::{flag, Aux, CIGAR_D, CIGAR_EQ, CIGAR_H, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S, CIGAR_X};
 use hesjc_bam::Record;
@@ -251,7 +251,7 @@ pub(crate) fn process(rec: Record, opts: &ScanOpts, lc: &mut Local, first: (i32,
         pair: pb,
         qual: qb,
         clip: clip.min((u16::MAX - 1) as u32) as u16,
-        blocks: lc.blocks.clone(),
+        blocks: Blocks::from(&lc.blocks[..]),
         bc: 0,
         ind: if indel { Some(Box::new(Indel { net, cut: lc.cuts.clone() })) } else { None },
     };
@@ -316,7 +316,7 @@ fn alleles(rec: &Record, lc: &mut Local, f: &Frag) {
     let Some(a) = lc.al.as_mut() else { return };
     a.add(rec, &lc.cig, f.bc);
     if a.linking() && f.flags & flags::INDEL == 0 {
-        a.link(rec, &lc.cig, f.ref_id, || LKey { ori: f.ori, xs: if f.blocks.len() > 1 { f.xs } else { 0 }, flags: f.flags, pair: f.pair, qual: f.qual, clip: f.clip, blocks: f.blocks.clone(), bc: f.bc });
+        a.link(rec, &lc.cig, f.ref_id, || LKey { ori: f.ori, xs: if f.blocks.len() > 1 { f.xs } else { 0 }, flags: f.flags, pair: f.pair, qual: f.qual, clip: f.clip, blocks: f.blocks.to_vec(), bc: f.bc });
     }
 }
 

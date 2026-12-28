@@ -386,9 +386,10 @@ pub struct BcList {
     pub fp: u64,
 }
 
-/// The barcode ids of a running scan: given by a list, or in order of appearance (provisional).
+/// The barcode ids of a running scan: given by a list, or in order of appearance (provisional). Open ids are read under a shared
+/// lock; only a barcode never seen before takes it exclusively.
 pub enum BcIds {
-    Open(std::sync::Mutex<he_hash::Interner>),
+    Open(std::sync::RwLock<he_hash::Interner>),
     List(Arc<BcList>),
 }
 

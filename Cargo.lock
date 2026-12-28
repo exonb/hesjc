@@ -88,6 +88,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "he_block"
+version = "0.1.0"
+
+[[package]]
 name = "he_csv"
 version = "0.1.0"
 
@@ -166,6 +170,7 @@ dependencies = [
 name = "he_hvb"
 version = "0.1.0"
 dependencies = [
+ "he_block",
  "he_rec",
 ]
 
