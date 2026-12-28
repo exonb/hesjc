@@ -80,6 +80,10 @@ pub(crate) struct RefArgs {
     /// prism (BayesPrism's model by EM), music (weighted NNLS) or nnls (marker signature)
     #[arg(long, default_value = "prism")]
     method: String,
+    /// prism: leave out the genes the fit misses by more than 2^this in some sample (states or types the reference lacks;
+    /// their reads are the `unexplained` column); 0 keeps every gene
+    #[arg(long = "state-fold", default_value_t = 3.0)]
+    state_fold: f64,
 }
 
 #[derive(Args)]
@@ -343,7 +347,7 @@ fn decompose(bulk: &he_decon::Table, r: &he_decon::Reference, a: &RefArgs, expr:
         None => p.log.push("intron-length bias: not corrected (the reference has no intron lengths)".into()),
     }
     let d = match a.method.as_str() {
-        "prism" => he_decon::prism::run(&p, &he_decon::prism::PrismOpts { expr, ..Default::default() })?,
+        "prism" => he_decon::prism::run(&p, &he_decon::prism::PrismOpts { expr, state_fold: a.state_fold, ..Default::default() })?,
         "music" => he_decon::music::run(&p, &Default::default())?,
         "nnls" => he_decon::run_nnls(&p, &o)?,
         m => bail!("--method {m}: prism, music or nnls"),

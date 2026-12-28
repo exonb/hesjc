@@ -494,6 +494,9 @@ pub(crate) enum Cmd {
     /// differential expression per cell type between groups of samples: the cells of a type summed per sample, a negative binomial test
     #[command(name = "cells-deg")]
     CellsDeg(crate::cmd_cells::CellsDegArgs),
+    /// groups of cells as bulk samples: the reads of every pool of a table summed into one .sjc, for the programs that read .sjc files
+    #[command(name = "cells-pool")]
+    CellsPool(crate::cmd_cells::CellsPoolArgs),
     /// the built-in marker panels, or the text of one, to start your own from
     #[command(name = "cells-panel")]
     CellsPanel {

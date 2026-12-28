@@ -57,6 +57,37 @@ pub(crate) fn count_cells_cmd(a: &CountCellsArgs) -> Result<()> {
 }
 
 #[derive(Args)]
+pub(crate) struct CellsPoolArgs {
+    /// .ssjc files (`hesjc scan cells`)
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+    /// the pools: a table with the columns barcode, sample, pool (barcode, pool for one file); cells it lacks are left out
+    #[arg(long)]
+    pools: PathBuf,
+    /// output folder: <sample>_<pool>.sjc, the reads of a pool's cells as one bulk sample
+    #[arg(short = 'o', long = "out")]
+    out: PathBuf,
+    #[arg(long)]
+    threads: Option<usize>,
+}
+
+pub(crate) fn pool_cmd(a: &CellsPoolArgs) -> Result<()> {
+    he_par::init(a.threads, None);
+    std::fs::create_dir_all(&a.out)?;
+    let cm = sjc::CellMap::read(&a.pools)?;
+    for f in &a.files {
+        let s = Ssjc::of(sjc::open(f)?, f)?;
+        let (names, group_of, miss) = cm.groups_for(&s);
+        let parts = s.select_groups(&group_of, &names);
+        for p in &parts {
+            p.write(&a.out.join(format!("{}.sjc", p.sample)))?;
+        }
+        println!("{}: {} pools, {} rows of the table match no barcode -> {}", s.0.sample, parts.len(), miss, a.out.display());
+    }
+    Ok(())
+}
+
+#[derive(Args)]
 pub(crate) struct CountLongArgs {
     /// .lsjc files (`hesjc scan long`)
     #[arg(required = true)]

@@ -96,6 +96,7 @@ fn main() -> Result<()> {
         Cmd::CellsCluster(a) => cmd_cells::cluster_cmd(&a)?,
         Cmd::CellsTypes(a) => cmd_cells::types_cmd(&a)?,
         Cmd::CellsDeg(a) => cmd_cells::deg_cmd(&a)?,
+        Cmd::CellsPool(a) => cmd_cells::pool_cmd(&a)?,
         Cmd::CellsPanel { name } => cmd_cells::panel_cmd(name.as_deref())?,
         Cmd::QueryLong(a) => cmd_cells::query_long_cmd(&a)?,
         Cmd::CountLong(a) => cmd_cells::count_long_cmd(&a)?,

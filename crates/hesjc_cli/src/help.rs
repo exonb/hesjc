@@ -89,7 +89,8 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
         e("cells cluster", "cells-cluster", "clusters, layouts and an interactive page", "hesjc cells cluster counts/x.h5 -o out/x --types human_pbmc --html\nhesjc cells cluster ctl=a.h5 ko=b.h5ad -o out/both --types my_markers.yml --group ctl=control --group ko=knockout --html\nhesjc cells cluster cells/x.ssjc --jcdb genes.jcdb -o out/x --types atlas.hdref"),
         e("cells types", "cells-types", "the type of every cell, from marker genes or an atlas", "hesjc cells types counts/x.h5 --types human_pbmc -o out/x\nhesjc cells types counts/x.h5 --types atlas.hdref -o out/x"),
         e("cells deg", "cells-deg", "differential expression per cell type", "hesjc cells deg c1=c1.h5 c2=c2.h5 k1=k1.h5 k2=k2.h5 --types out/all.cells.csv --design samples.csv --ctrl control -o deg"),
-        e("cells panel", "cells-panel", "the built-in marker panels", "hesjc cells panel\nhesjc cells panel human_pbmc > my_markers.yml"),
+        e("cells pool", "cells-pool", "groups of cells as bulk .sjc samples", "hesjc cells pool cells/a.ssjc cells/b.ssjc --pools pools.csv -o pooled"),
+        e("cells panel","cells-panel", "the built-in marker panels", "hesjc cells panel\nhesjc cells panel human_pbmc > my_markers.yml"),
     ]),
     ("Hand over", &[
         e("export", "export", "the input files of rMATS, LeafCutter, Shiba, DEXSeq and others; BAM and bigWig files", "hesjc export tab sjc/*.sjc -o tab\nhesjc export rmats sjc/*.sjc --jcdb genes.jcdb -o rmats --b1 a --b2 b\nhesjc export leafcutter sjc/*.sjc --jcdb genes.jcdb -o leafcutter\nhesjc export bam sjc/a.sjc --fasta genome.fa --region chr2:76700000-76900000 -o bam\nhesjc export bam sjc/a.sjc --fasta genome.fa -o - | samtools view -c -\nhesjc export bigwig sjc/*.sjc -o bw"),

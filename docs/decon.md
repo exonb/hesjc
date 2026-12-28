@@ -99,17 +99,28 @@ says `intron-length bias: not corrected` in `log.txt`.
 | `--method` | `prism` (default), `music` or `nnls` |
 | `--counts FILE` | a table of gene counts instead of `.sjc` files |
 | `--expr` | `prism`: also the counts each type contributes to every gene (`expr/<type>.csv`) |
+| `--state-fold X` | `prism`: leaves out the genes the fit misses by more than 2^X (default 3) in some sample; 0 keeps every gene |
 
 It writes:
 
 | file | content |
 |---|---|
-| `fractions.csv` | a row per sample: the share of every type, then `scale`, `r`, `resid` |
+| `fractions.csv` | a row per sample: the share of every type, then `scale`, `r`, `resid`, `unexplained` |
 | `fractions_rna.csv`, `fractions_cells.csv` | shares of the RNA and of the cells, when the reference knows its cells |
+| `unstable_genes.csv` | `prism`: the state genes left out, with their worst miss (log2) |
 | `log.txt` | genes matched and dropped, donors per type, the corrections; and which kind of share `fractions.csv` has |
 
 **RNA is not cells.** A large cell has more RNA, so cardiomyocytes have a larger share of the RNA than of the cells. `prism` and `nnls`
 estimate RNA, `music` cells.
+
+**States the reference does not hold.** A gene that changes its level inside cells (a fetal program, a metabolic switch, a tumour)
+is still given to some type of the reference, and moves that type's share. `prism` therefore drops every gene the fitted mixture
+misses by more than 2^`--state-fold` in some sample (with at least 20 reads), the same genes for every sample, and fits again
+until no gene is left out. The types share the RNA the reference explains; `unexplained` is the part of each sample's RNA on the
+dropped genes beyond what the mixture predicts (it includes a protocol part common to all samples, so
+compare samples rather than read the level). Compare it between groups: a group far above its control is in a state the
+reference does not describe, and its shares are only an approximation. Haemoglobins (the blood in the tissue) are left out with
+the protocol genes.
 
 **Check the fit first.** `r` is the correlation between the sample and its fit, and `resid` the part of the RNA the fit puts in the
 wrong place. `hesjc` warns when `r` is below 0.8 or, for `music` and `nnls`, `scale` below 0.5: a cell type is missing or the reference does not
