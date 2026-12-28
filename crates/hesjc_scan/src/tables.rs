@@ -3,7 +3,7 @@
 //! in flight and the patterns that may still grow, not the whole sample. [S-6, S-P3]
 use crate::types::{Appenders, Assembler, Counts, Frag, Mode, Part, ScanTabs, TabStage, Tables};
 use he_par::{Group, Ordered, HIGH, ORDER};
-use hesjc_sjc::{Rec, Tab, TabBuilder};
+use hesjc_sjc::{Rec, Tab, TabBuilder, ReadTally};
 use hesjc_sjc::{Canon, ExKey, SpKey};
 use he_hash::AHashMap;
 use std::sync::Arc;
@@ -84,7 +84,8 @@ fn segment_one<K: Canon + Clone>(runs: &[Arc<Counts>], pick: fn(&Counts) -> &Vec
             v.extend_from_slice(&s[lo..hi]);
         }
     }
-    v.sort_unstable_by(|a, b| a.0.canon(&b.0));
+    // the runs are sorted each: a stable sort merges them instead of sorting anew
+    v.sort_by(|a, b| a.0.canon(&b.0));
     let mut out: Vec<(K, u32)> = Vec::with_capacity(v.len());
     for (k, n) in v {
         match out.last_mut() {
@@ -109,17 +110,23 @@ fn dispatch(a: &mut Assembler, to: Option<(u32, u32)>) {
     if to.is_some() && to <= a.done {
         return;
     }
-    fn one<K: Rec + Canon + 'static>(g: &Group, rs: &Arc<Vec<Arc<Counts>>>, pick: fn(&Counts) -> &Vec<(K, u32)>, w: (Option<(u32, u32)>, Option<(u32, u32)>), st: &TabStage<K>, id: u64) {
+    type Count<K> = fn(&mut ReadTally, &K, u32);
+    fn one<K: Rec + Canon + 'static>(g: &Group, rs: &Arc<Vec<Arc<Counts>>>, pick: fn(&Counts) -> &Vec<(K, u32)>, count: Count<K>, w: (Option<(u32, u32)>, Option<(u32, u32)>), st: &TabStage<K>, id: u64) {
         let (rs, st) = (rs.clone(), st.clone());
-        g.spawn(HIGH, "sjc-merge", move || st.send(id, segment_one(&rs, pick, w.0, w.1)));
+        g.spawn(HIGH, "sjc-merge", move || {
+            let v = segment_one(&rs, pick, w.0, w.1);
+            let mut t = ReadTally::default();
+            v.iter().for_each(|(k, c)| count(&mut t, k, *c));
+            st.send(id, (v, t))
+        });
     }
     let (rs, ap, id, w, g) = (Arc::new(a.runs.clone()), &a.appenders, a.nseg, (a.done, to), &a.group);
-    one(g, &rs, |c| &c.sp, w, &ap.sp, id);
-    one(g, &rs, |c| &c.ex, w, &ap.ex, id);
-    one(g, &rs, |c| &c.fsp, w, &ap.fsp, id);
-    one(g, &rs, |c| &c.fex, w, &ap.fex, id);
-    one(g, &rs, |c| &c.fpr, w, &ap.fpr, id);
-    one(g, &rs, |c| &c.fpx, w, &ap.fpx, id);
+    one(g, &rs, |c| &c.sp, |t, k, c| t.mate(k.flags, k.clip, k.total_len(), c, true), w, &ap.sp, id);
+    one(g, &rs, |c| &c.ex, |t, k, c| t.mate(k.flags, k.clip, k.alen as i64, c, false), w, &ap.ex, id);
+    one(g, &rs, |c| &c.fsp, |t, k, c| t.frag(k.total_len(), c), w, &ap.fsp, id);
+    one(g, &rs, |c| &c.fex, |t, k, c| t.frag(k.alen as i64, c), w, &ap.fex, id);
+    one(g, &rs, |c| &c.fpr, |_, _, _| (), w, &ap.fpr, id);
+    one(g, &rs, |c| &c.fpx, |_, _, _| (), w, &ap.fpx, id);
     a.nseg += 1;
     a.done = to;
     if let Some(w) = to {
@@ -173,21 +180,30 @@ pub(crate) fn assemble_finish(a: &mut Assembler) {
 /// The appenders of a scan.
 pub(crate) fn appenders(g: &Group) -> Appenders {
     fn st<K: Rec + 'static>(g: &Group, tag: &'static str) -> TabStage<K> {
-        // one table's merged segments added in their order (their blocks encoded in parallel)
-        Ordered::new(g, ORDER, tag, TabBuilder::new(), |b: &mut TabBuilder<K>, v| b.extend(v))
+        // one table's merged segments added in their order (their blocks encoded in parallel), with what they tell `reads:`
+        Ordered::new(g, ORDER, tag, (TabBuilder::new(), ReadTally::default()), |b: &mut (TabBuilder<K>, ReadTally), (v, t)| {
+            b.0.extend(v);
+            b.1.add(t)
+        })
     }
     Appenders { sp: st(g, "sjc-append-sp"), ex: st(g, "sjc-append-ex"), fsp: st(g, "sjc-append-fsp"), fex: st(g, "sjc-append-fex"), fpr: st(g, "sjc-append-fpr"), fpx: st(g, "sjc-append-fpx") }
 }
 
-/// The tables the appenders built (when they are idle); `remap`: the final id of each provisional barcode id of a scan without a list.
-pub(crate) fn appenders__tabs(a: &Appenders, remap: Option<&[u32]>) -> ScanTabs {
+/// The tables the appenders built (when they are idle), and the tallies of the mate-level and of the fragment tables; `remap`: the
+/// final id of each provisional barcode id of a scan without a list.
+pub(crate) fn appenders__tabs(a: &Appenders, remap: Option<&[u32]>) -> (ScanTabs, (ReadTally, ReadTally)) {
     // a table at a time: its old blocks are let go before the next is renumbered
-    fn take<K: Rec + Canon + 'static>(s: &TabStage<K>, rm: Option<&[u32]>) -> Tab<K> {
-        let t = s.with(std::mem::take).finish();
-        match rm {
+    fn take<K: Rec + Canon + 'static>(s: &TabStage<K>, rm: Option<&[u32]>) -> (Tab<K>, ReadTally) {
+        let (b, n) = s.with(std::mem::take);
+        let t = b.finish();
+        (match rm {
             Some(rm) => t.renumbered(rm),
             None => t,
-        }
+        }, n)
     }
-    (take(&a.sp, remap), take(&a.ex, remap), take(&a.fsp, remap), take(&a.fex, remap), take(&a.fpr, remap), take(&a.fpx, remap))
+    let ((sp, mut r), (ex, re)) = (take(&a.sp, remap), take(&a.ex, remap));
+    let ((fsp, mut f), (fex, fe)) = (take(&a.fsp, remap), take(&a.fex, remap));
+    r.add(re);
+    f.add(fe);
+    ((sp, ex, fsp, fex, take(&a.fpr, remap).0, take(&a.fpx, remap).0), (r, f))
 }

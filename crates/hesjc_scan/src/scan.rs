@@ -174,7 +174,7 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
         });
     }
     let (barcodes, remap) = ids.as_ref().map(|i| i.finish()).transpose()?.unwrap_or_default();
-    let t = appenders__tabs(&apps, remap.as_deref());
+    let (t, tally) = appenders__tabs(&apps, remap.as_deref());
     let t_finish = t1.elapsed().as_secs_f64() - t_stream;
     if let Some(i) = ctx.alleles.as_ref().and_then(|a| a.gap()) {
         anyhow::bail!("allele counts: batch {i} never arrived");
@@ -202,6 +202,7 @@ fn scan(path: &Path, sample: &str, opts: &ScanOpts, mode: Mode) -> Result<Sjc> {
             barcodes,
         }),
         meta,
+        tally: Some(tally),
         ..Default::default()
     };
     (s.splice, s.exon, s.fsplice, s.fexon, s.pairs.rest, s.fpair_ex) = t;

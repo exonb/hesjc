@@ -430,6 +430,40 @@ impl std::fmt::Debug for PairLinks {
     }
 }
 
+/// What `reads:` of the metadata says, counted from patterns weighted by their reads: lengths, and of the primary mate-level reads
+/// the spliced, all and multi-mapped ones (`meta.rs`).
+#[derive(Clone, Debug, Default)]
+pub struct ReadTally {
+    pub len: he_hash::AHashMap<i64, u64>,
+    pub spliced: u64,
+    pub all: u64,
+    pub multi: u64,
+}
+
+impl ReadTally {
+    /// a mate-level pattern: primary reads only; the length of the unclipped ones without indels
+    pub fn mate(&mut self, fl: u8, clip: u16, len: i64, c: u32, spliced: bool) {
+        if fl & (flags::SECONDARY | flags::SUPPL) != 0 || clip == MERGED_CLIP {
+            return;
+        }
+        let c = c as u64;
+        self.all += c;
+        self.spliced += if spliced { c } else { 0 };
+        self.multi += if fl & flags::MULTI != 0 { c } else { 0 };
+        if clip == 0 && fl & flags::INDEL == 0 {
+            *self.len.entry(len).or_default() += c;
+        }
+    }
+    /// a merged fragment: its length
+    pub fn frag(&mut self, len: i64, c: u32) {
+        *self.len.entry(len).or_default() += c as u64;
+    }
+    pub fn add(&mut self, o: ReadTally) {
+        o.len.into_iter().for_each(|(l, c)| *self.len.entry(l).or_default() += c);
+        (self.spliced, self.all, self.multi) = (self.spliced + o.spliced, self.all + o.all, self.multi + o.multi);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Sjc {
     pub sample: String,
@@ -471,6 +505,8 @@ pub struct Sjc {
     /// metadata (YAML): `scan:` / `reads:` made when written (`meta.rs`), the other sections kept (`bam:` the BAM header of the
     /// scan, `qc:` measures set later)
     pub meta: String,
+    /// `reads:` of the mate-level and of the fragment tables, counted by the scan that made them (None: the metadata folds the tables)
+    pub tally: Option<(ReadTally, ReadTally)>,
 }
 
 /// A `.ssjc`: an `Sjc` whose records carry a cell / spot barcode (`bc`, `BcMeta` in the header).

@@ -2,7 +2,7 @@
 //! waiting for their mate, the count maps of a batch), what they hand the assembler and of the allele counting. The other
 //! modules are functions over these and the tables of `hesjc_sjc`.
 use he_hash::{AHashMap, AHashSet};
-use hesjc_sjc::{AlleleSpec, BcIds, BcList, CellSite, ExKey, Indel, LKey, Link, ScanStats, Site, SpKey, Tab, TabBuilder};
+use hesjc_sjc::{AlleleSpec, BcIds, BcList, CellSite, ExKey, Indel, LKey, Link, ScanStats, Site, SpKey, Tab, TabBuilder, ReadTally};
 use he_par::{Group, Ordered};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -377,7 +377,7 @@ pub struct Assembler {
 }
 
 /// The appender of one table: its merged segments added in their order.
-pub type TabStage<K> = Ordered<TabBuilder<K>, Vec<(K, u32)>>;
+pub type TabStage<K> = Ordered<(TabBuilder<K>, ReadTally), (Vec<(K, u32)>, ReadTally)>;
 
 /// The appenders of the six tables (`Tables`' order): each its own stage, so the tables grow side by side.
 #[derive(Clone)]
