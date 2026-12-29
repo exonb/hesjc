@@ -331,6 +331,39 @@ impl Path {
     }
 }
 
+/// The forward-strand sequence of a gene's stretch, read once: the graph's many reads (exons, donors, retained introns) are slices
+/// of it instead of a read of the genome each; a read outside it goes to the genome.
+struct SpanSrc<'a> {
+    src: &'a dyn SeqSrc,
+    chrom: String,
+    s: i64,
+    seq: Vec<u8>,
+}
+
+impl<'a> SpanSrc<'a> {
+    /// [lo, hi) widened by `margin` on each side (the margin dropped when the chromosome ends inside it; nothing kept when even
+    /// [lo, hi) cannot be read)
+    fn new(src: &'a dyn SeqSrc, chrom: &str, lo: i64, hi: i64, margin: i64) -> SpanSrc<'a> {
+        let wide = (lo - margin).max(0);
+        let (s, seq) = match src.seq(chrom, wide, hi + margin) {
+            Some(v) => (wide, v),
+            None => src.seq(chrom, lo, hi).map_or((0, Vec::new()), |v| (lo, v)),
+        };
+        SpanSrc { src, chrom: chrom.to_string(), s, seq }
+    }
+}
+
+impl SeqSrc for SpanSrc<'_> {
+    fn seq(&self, chrom: &str, s: i64, e: i64) -> Option<Vec<u8>> {
+        let (a, b) = (s - self.s, e - self.s);
+        if chrom == self.chrom && a >= 0 && b <= self.seq.len() as i64 && a <= b {
+            Some(self.seq[a as usize..b as usize].to_vec())
+        } else {
+            self.src.seq(chrom, s, e)
+        }
+    }
+}
+
 pub struct Graph<'a> {
     pub gene: usize,
     g: &'a Gene,
@@ -344,7 +377,7 @@ pub struct Graph<'a> {
     /// oriented junctions to evaluate, and whether annotated
     junctions: Vec<((i64, i64), bool)>,
     chrom: String,
-    src: &'a dyn SeqSrc,
+    src: SpanSrc<'a>,
 }
 
 #[derive(Clone, Debug)]
@@ -431,6 +464,12 @@ impl<'a> Graph<'a> {
             return Err("mitochondrial");
         }
         let minus = g.strand == b'-';
+        // the gene's stretch with its novel structures, and room for a retained intron or an extended exon read past it
+        let (mut lo, mut hi) = g.span();
+        for &(a, b) in extra.exons.iter().chain(&extra.junctions) {
+            (lo, hi) = (lo.min(a), hi.max(b));
+        }
+        let src = SpanSrc::new(src, &chrom, lo, hi, RI_MAX + p.max_ext.max(0) + 3);
         // nodes: annotated + novel exons, oriented, unique, sorted
         let mut iv: Vec<(i64, i64)> = g.exons.iter().map(|&x| orient(minus, x)).collect();
         iv.extend(extra.exons.iter().map(|&x| orient(minus, x)));
@@ -438,7 +477,7 @@ impl<'a> Graph<'a> {
         iv.dedup();
         let mut nodes = Vec::with_capacity(iv.len());
         for &(s, e) in &iv {
-            let seq = oriented_seq(src, &chrom, minus, (s, e)).ok_or("no_sequence")?;
+            let seq = oriented_seq(&src, &chrom, minus, (s, e)).ok_or("no_sequence")?;
             nodes.push(Node { s, e, seq, succ: Vec::new(), can_end: false, first: false, alias: None });
         }
         let node_of: Vec<u32> = g.exons.iter().map(|&x| iv.binary_search(&orient(minus, x)).unwrap() as u32).collect();
@@ -783,7 +822,7 @@ impl<'a> Graph<'a> {
 
     /// Sequence of the oriented interval [s, e).
     fn fetch(&self, s: i64, e: i64) -> Option<Vec<u8>> {
-        oriented_seq(self.src, &self.chrom, self.minus, (s, e))
+        oriented_seq(&self.src, &self.chrom, self.minus, (s, e))
     }
 
     /// What reaches the donor `d` through exon `u` (its sequence up to `d` in `prefix`).
