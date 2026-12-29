@@ -239,12 +239,11 @@ pub fn fmt_expl(r: &Ref, an: &Annot, e: &Expl, max_me: usize, n: usize) -> Strin
         if i > 0 {
             let prev = e.blocks[i - 1];
             let (gg, qg) = (b.g - (prev.g + prev.len as u32), b.q - (prev.q + prev.len));
-            if is_jx(&prev, b) {
-                cig.push_str(&format!("{gg}N"));
-            } else if qg > 0 {
+            if qg > 0 {
                 cig.push_str(&format!("{qg}I"));
-            } else {
-                cig.push_str(&format!("{gg}D"));
+            }
+            if gg > 0 {
+                cig.push_str(&format!("{gg}{}", if is_jx(&prev, b) { 'N' } else { 'D' }));
             }
         }
         match e.mm.filter(|_| !indel).map(|x| x as usize).filter(|&x| x >= b.q as usize && x < (b.q + b.len) as usize) {

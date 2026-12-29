@@ -31,31 +31,41 @@ pub const MAX_DEL: usize = MIN_INTRON as usize - 1;
 pub const MAX_INS: usize = 10;
 
 /// Consecutive blocks joined by a junction (intron); otherwise by a deletion (genome gap < MIN_INTRON)
-/// or an insertion (gap in the read).
+/// or an insertion (gap in the read). A junction may carry inserted bases too (`ins`: `ins_r`, annotated introns only).
 #[inline]
 pub fn is_jx(a: &Block, b: &Block) -> bool {
-    b.q == a.q + a.len && b.g >= a.g + a.len as u32 + MIN_INTRON
+    b.g >= a.g + a.len as u32 + MIN_INTRON
+}
+
+/// read bases between two consecutive blocks
+#[inline]
+pub fn ins(a: &Block, b: &Block) -> usize {
+    (b.q - a.q - a.len) as usize
 }
 
 /// any deletion or insertion between the blocks
 pub fn has_indel(b: &[Block]) -> bool {
-    b.windows(2).any(|w| !is_jx(&w[0], &w[1]))
+    b.windows(2).any(|w| !is_jx(&w[0], &w[1]) || ins(&w[0], &w[1]) > 0)
+}
+
+/// inserted bases at a junction (`Ctx::ins_r`)
+fn jx_ins(b: &[Block]) -> bool {
+    b.windows(2).any(|w| is_jx(&w[0], &w[1]) && ins(&w[0], &w[1]) > 0)
 }
 
 /// STAR's penalty of the indels: open 2 + 2 per base; inserted bases are not aligned either
 pub fn indel_pen(b: &[Block]) -> usize {
     b.windows(2)
-        .filter(|w| !is_jx(&w[0], &w[1]))
         .map(|w| {
-            let ins = (w[1].q - w[0].q - w[0].len) as usize;
-            let del = (w[1].g - w[0].g - w[0].len as u32) as usize;
-            2 + 2 * (ins + del) + ins
+            let ins = ins(&w[0], &w[1]);
+            let del = if is_jx(&w[0], &w[1]) { 0 } else { (w[1].g - w[0].g - w[0].len as u32) as usize };
+            if ins + del > 0 { 2 + 2 * (ins + del) + ins } else { 0 }
         })
         .sum()
 }
 
 /// Indels moved to their leftmost equivalent place (inside a repeat of the read or genome), so that
-/// anchors on either side give one explanation. Returns the read position of the first indel.
+/// anchors on either side give one explanation (one at a junction stays there). Returns the read position of the first indel.
 fn left_align(r: &Ref, s: &[u8], b: &mut [Block]) -> Option<u16> {
     left_align_ix(r.ix, s, b)
 }
@@ -63,6 +73,9 @@ pub(crate) fn left_align_ix(ix: &Index, s: &[u8], b: &mut [Block]) -> Option<u16
     let mut first = None;
     for i in 1..b.len() {
         if is_jx(&b[i - 1], &b[i]) {
+            if ins(&b[i - 1], &b[i]) > 0 {
+                first = first.or(Some(b[i].q));
+            }
             continue;
         }
         // the last base of the block before moves to the block after (a deletion or insertion shifts
@@ -386,6 +399,53 @@ impl Ctx<'_> {
         let m1 = m0 + 1 + t;
         (t >= E || (m1 >= q && q >= ANCHOR)).then_some(m1)
     }
+    /// Inserted bases right at an annotated intron that starts at e (read q): the continuations after them, each from an exact
+    /// match of >= ANCHOR bases of the exon that intron leads to. As for a mismatch there (`near_r`) the annotation fixes the
+    /// junction, so no exact bases are asked for between it and the insertion (`indels_r` wants E); without this such a read
+    /// was clipped at the junction, or placed whole on a processed pseudogene (Rpl35a: an A more in the 6 A before a junction).
+    /// Its lookups (at most MAX_INS) do not count as work: a block that reaches the cap must not do so for them.
+    fn ins_r(&mut self, e: u32, q: usize, gi: u32, depth: usize, out: &mut Vec<Part>) {
+        let (n, an) = (self.s.len(), self.an);
+        let st = &an.sites[gi as usize];
+        for k in 1..=MAX_INS {
+            let q1 = q + k;
+            if q1 + ANCHOR > n {
+                break;
+            }
+            let code = self.fc[q1];
+            let cand = st.rk.runs((code >> 24) as u8, false, e + MIN_INTRON, u32::MAX);
+            for x in cand.iter().filter(|x| x.valid as usize >= ANCHOR && lead(code, x.code) >= ANCHOR && an.is_intron(e, x.p)) {
+                let m = self.fwd_site(q1, x.p, x.code, x.valid);
+                for p in self.right(x.p as i64 - q1 as i64, q1 + m, q1 + m, q1, q1 + ANCHOR, Some(gi), depth + 1, 0) {
+                    let mut bl = vec![Block { q: q1 as u16, len: (p.q - q1) as u16, g: x.p, alts: 1 }];
+                    bl.extend(p.blocks);
+                    out.push(Part { q, blocks: bl, gene: Some(gi), mm: Some(q as u16) });
+                }
+            }
+        }
+    }
+    /// `ins_r` before an annotated intron that ends at a (read q).
+    fn ins_l(&mut self, a: u32, q: usize, gi: u32, depth: usize, out: &mut Vec<Part>) {
+        let an = self.an;
+        let st = &an.sites[gi as usize];
+        for k in 1..=MAX_INS {
+            if q < k + ANCHOR {
+                break;
+            }
+            let q1 = q - k;
+            let code = self.bc[q1];
+            let cand = st.lk.runs(code as u8, false, 0, (a + 1).saturating_sub(MIN_INTRON));
+            for x in cand.iter().filter(|x| x.valid as usize >= ANCHOR && trail(code, x.code) >= ANCHOR && an.is_intron(x.p, a)) {
+                let m = self.bwd_site(q1, x.p, x.code, x.valid);
+                let d = x.p as i64 - q1 as i64;
+                for p in self.left(d, q1 - m, q1 - m, q1, q1 - ANCHOR, Some(gi), depth + 1, 0) {
+                    let mut bl = p.blocks;
+                    bl.push(Block { q: p.q as u16, len: (q1 - p.q) as u16, g: (d + p.q as i64) as u32, alts: 1 });
+                    out.push(Part { q, blocks: bl, gene: Some(gi), mm: Some(q as u16) });
+                }
+            }
+        }
+    }
     /// tolerant tier: may a block of length >= blen end at qe with the rest of the read clipped
     pub(crate) fn clip_r(&self, qe: usize, blen: usize) -> bool {
         self.tier && blen >= E && self.s.len() - qe <= self.maxclip
@@ -583,6 +643,9 @@ impl Ctx<'_> {
                 }
             }
             self.kbufs.push(kept);
+            if ann && self.tier && self.cfg.indel && b2 > 0 && q >= qs + E {
+                self.ins_r(e, q, gi, depth, &mut out);
+            }
             // novel donor -> novel acceptor: only onto another seeded block of the read (an exact match
             // of >= W bases found independently, >= ANCHOR of it after the junction), so both sides are
             // anchored and no short tail is placed by chance: exons the annotation lacks on both sides
@@ -818,6 +881,9 @@ impl Ctx<'_> {
             self.kbufs.push(kept);
             if !ann {
                 continue;
+            }
+            if self.tier && self.cfg.indel && b2 > 0 && qe >= q + E {
+                self.ins_l(a, q, gi, depth, &mut out);
             }
             let (suf, pl) = self.suffix(q);
             let hi = a.saturating_sub(MIN_INTRON);
@@ -1634,6 +1700,9 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
     let mut all: Vec<Expl> = vec![];
     // (rc, blocks, mismatch) -> smallest gene id seen for it
     let mut seen: std::collections::BTreeMap<(bool, Vec<Block>, Option<u16>), Option<u32>> = Default::default();
+    // those with inserted bases at a junction apart, under a cap of their own: exons with tandem repeats give many, all worse
+    // than what the read has without them, and in `seen` they would use up its cap
+    let mut seen_ins = seen.clone();
     let rcs = &sd.rcs;
     let n = s.len();
     let min_map = (n * MATE_MAP).div_ceil(100);
@@ -1750,6 +1819,13 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
                     if novel_me(an, g, &blocks, cfg.max_me) && (mm.is_some() || (tier && !short) || !me_strict(r, an, cfg, s, g, &blocks, n)) {
                         continue;
                     }
+                    if tier && jx_ins(&blocks) {
+                        if seen_ins.len() <= cfg.max_expl {
+                            let slot = seen_ins.entry((is_rc, blocks, mm)).or_insert(g);
+                            *slot = (*slot).min(g);
+                        }
+                        continue;
+                    }
                     let slot = seen.entry((is_rc, blocks, mm)).or_insert(g);
                     if g < *slot {
                         *slot = g;
@@ -1762,7 +1838,8 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
             }
         }
     }
-    all.extend(seen.into_iter().map(|((rc, blocks, mm), gene)| {
+    let ins_full = seen_ins.len() > cfg.max_expl;
+    all.extend(seen.into_iter().chain(seen_ins).map(|((rc, blocks, mm), gene)| {
         Expl { rc, blocks, gene, mm, xmm: 0 }
     }));
     if tier {
@@ -1790,6 +1867,7 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
         if let Some(best) = all.iter().map(pen).min() {
             all.retain(|e| pen(e) <= best + 1);
         }
+        res.overflow |= ins_full && all.iter().any(|e| jx_ins(&e.blocks));
         for e in &mut all {
             extend_ends(r, if e.rc { &rcs[..] } else { s }, e);
         }

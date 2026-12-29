@@ -108,6 +108,8 @@
 - indel (on by default, off with `--no-indel`): the one edit of the tolerant tier may also be a deletion (< 20, otherwise an intron) or an insertion (≤ 10), with ≥ 8 exact bases on each side;
   penalty 2 + 2 × length (insertions + length again), left-aligned. WT_1: unmapped pairs 1.08 M → 0.96 M, about 270 k more alignments with indels,
   junctions and microexons unchanged, time +3%. CIGAR uses I/D, NM counts indel bases, MD uses ^.
+  An insertion right at an annotated intron needs no exact bases between them (`ins_r` / `ins_l`: ≥ 12 exact bases of the next exon after it;
+  the annotation fixes the junction); CIGAR `kI` then `N`. A deletion there is still clipped.
 - `--var`: given bases at given positions count as matches (the match function looks up the table at a mismatch and continues).
 
 - Variants next to junctions (measured 2026-12-28 on GEUVADIS HG00096, 75 nt pairs, against STAR at 10,442 heterozygous-looking sites; `hesjc dev

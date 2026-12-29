@@ -109,11 +109,11 @@ fn aln_of(c: &Ctx, e: &Expl, mate: &MateIn, rescued: bool, loose: bool) -> Aln {
     let mut md = String::new();
     let mut run = 0;
     for (bi, b) in e.blocks.iter().enumerate() {
-        if bi > 0 && !is_jx(&e.blocks[bi - 1], b) {
-            // an indel: NM counts its bases, MD the deleted reference bases
+        if bi > 0 {
+            // an indel: NM counts its bases, MD the deleted reference bases (a junction may carry inserted ones)
             let p = e.blocks[bi - 1];
-            let (ins, del) = ((b.q - p.q - p.len) as i32, b.g - p.g - p.len as u32);
-            nm += ins + del as i32;
+            let del = if is_jx(&p, b) { 0 } else { b.g - p.g - p.len as u32 };
+            nm += crate::search::ins(&p, b) as i32 + del as i32;
             if del > 0 && !c.minimal {
                 md.push_str(&run.to_string());
                 md.push('^');
@@ -413,13 +413,12 @@ fn cigar(a: &Aln) -> Vec<u32> {
         if i > 0 {
             let p = b[i - 1];
             let (gg, qg) = (x.g - p.g - p.len as u32, (x.q - p.q - p.len) as u32);
-            v.push(if is_jx(&p, x) {
-                (gg << 4) | OP_N
-            } else if qg > 0 {
-                (qg << 4) | OP_I
-            } else {
-                (gg << 4) | OP_D
-            });
+            if qg > 0 {
+                v.push((qg << 4) | OP_I);
+            }
+            if gg > 0 {
+                v.push((gg << 4) | if is_jx(&p, x) { OP_N } else { OP_D });
+            }
         }
         v.push(((x.len as u32) << 4) | OP_M);
     }
