@@ -140,7 +140,7 @@ fn sample__juncs(db: &JcDb, s: &Sjc, lib: crate::indexer::sjc::LibType) -> AHash
             Ok(Some(_)) => (0.0, c),
             Err(()) => (0.0, 0.0),
         };
-        let total: i64 = k.blocks().iter().map(|b| b.1 - b.0).sum();
+        let total: i64 = k.block_iter().map(|b| b.1 - b.0).sum();
         for i in 0..k.j.len() {
             let o = k.offset(i);
             let e = m.entry((cid, k.j[i].0 as i64, k.j[i].1 as i64)).or_insert((0.0, 0.0, 0.0, [0; 8], 0.0, 0.0));

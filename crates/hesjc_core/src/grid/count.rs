@@ -112,7 +112,7 @@ pub fn blocks(db: &JcDb, x: &Sjc, lib: LibType, mw: u32, th: Thin, mut f: impl F
                 let Some(req) = pol.splice(&k) else { continue };
                 let req = req.or(k.xs_strand());
                 let w = thin(c as u32, th, &k) * if x.paired && k.merged() { mw } else { 1 };
-                for (bs, be) in k.blocks() {
+                for (bs, be) in k.block_iter() {
                     f(cid, req, bs as i64, be as i64, w);
                 }
             }

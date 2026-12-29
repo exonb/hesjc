@@ -62,7 +62,7 @@ pub fn windows(s: &Sjc, r: u32, edges: &[u32], ng: usize, group_of: impl Fn(u32)
     let inside = |x: u32| x >= lo && x <= hi;
     each(pol.splice_tables(s), r, lo as i64, hi as i64, |k, c| {
         let Some(g) = group(k.bc).filter(|_| pol.splice(k).is_some()) else { return };
-        k.blocks().into_iter().for_each(|(a, b)| add(g, a, b, c));
+        k.block_iter().for_each(|(a, b)| add(g, a, b, c));
         for &(a, b) in k.j.iter().filter(|x| inside(x.0) || inside(x.1)) {
             *junc[g].entry((a, b)).or_default() += c;
         }

@@ -8,25 +8,24 @@ use crate::jmat::{chrom_table, sweep_on, Chroms, JuncSink, JuncTable, Offsets};
 use he_hash::{AHashMap, AHashSet};
 use super::{build::*, types::*};
 
-/// The (locus, feature) hits of one observation, grouped into per-locus patterns and added to `acc`.
-pub(crate) fn add_hits(acc: &mut Acc, hits: &mut Vec<(u32, u32)>, merged: bool, cnt: f32, mid: f64) {
-    if hits.is_empty() {
-        return;
-    }
+/// The (locus, feature) hits of one observation, grouped into per-locus patterns and added to `acc` (`hits` cleared; `key`: a buffer,
+/// a pattern's key is copied only when it is new).
+pub(crate) fn add_hits(acc: &mut Acc, hits: &mut Vec<(u32, u32)>, key: &mut (u32, Vec<u32>, bool), merged: bool, cnt: f32, mid: f64) {
     hits.sort_unstable();
     hits.dedup();
-    let mut i = 0;
-    while i < hits.len() {
-        let l = hits[i].0;
-        let mut f = Vec::new();
-        while i < hits.len() && hits[i].0 == l {
-            f.push(hits[i].1);
-            i += 1;
-        }
-        let e = acc.entry((l, f, merged)).or_insert((0.0, 0.0));
+    for run in hits.chunk_by(|a, b| a.0 == b.0) {
+        key.0 = run[0].0;
+        key.1.clear();
+        key.1.extend(run.iter().map(|x| x.1));
+        key.2 = merged;
+        let e = match acc.get_mut(&*key) {
+            Some(e) => e,
+            None => acc.entry(key.clone()).or_insert((0.0, 0.0)),
+        };
         e.0 += cnt;
         e.1 += cnt as f64 * mid;
     }
+    hits.clear();
 }
 
 /// Stage: samples -> the loci of their junctions and every locus's pattern table.
@@ -41,11 +40,18 @@ pub(crate) fn gene_density(s: &Sjc, map: &[u32], db: &JcDb, db_cid: &[Option<u32
     let f = |acc: &mut AHashMap<u32, (f64, f64)>, k: &ExKey, c: u32, _req: Option<u8>| {
         let Some(cid) = db_cid[map[k.ref_id as usize] as usize] else { return };
         let (s0, e0) = (k.start0 as i64, k.end0());
-        let gs = db.genes_overlapping(cid, s0, e0);
-        let [g] = gs.as_slice() else { return };
-        let u = &unions[*g as usize];
+        let Some(g) = scratch(|x| {
+            db.genes_overlapping_into(cid, s0, e0, &mut x.genes);
+            match x.genes[..] {
+                [g] => Some(g),
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+        let u = &unions[g as usize];
         let i = u.partition_point(|x| x.1 <= s0);
-        let e = acc.entry(*g).or_insert((0.0, 0.0));
+        let e = acc.entry(g).or_insert((0.0, 0.0));
         if i < u.len() && u[i].0 <= s0 && e0 <= u[i].1 {
             e.0 += c as f64;
         } else if i >= u.len() || u[i].0 >= e0 {
@@ -76,28 +82,27 @@ pub(crate) fn gene_density(s: &Sjc, map: &[u32], db: &JcDb, db_cid: &[Option<u32
 
 /// The share of each candidate strand in an unspliced fragment [s0, e0) of an unstranded library: the expected coverage there of the
 /// strand's genes (exonic density where the fragment lies in a gene's exons, its pre-mRNA density where it lies in an intron, the larger
-/// over the strand's genes), normalised; an even share where no gene of any strand covers it.
-pub(crate) fn strand_weights(cand: &[u8], db: &JcDb, cid: u32, unions: &[Vec<(i64, i64)>], dens: &[(f32, f32)], s0: i64, e0: i64) -> Vec<f32> {
-    let gs = db.genes_overlapping(cid, s0, e0);
-    let d: Vec<f32> = cand
-        .iter()
-        .map(|&st| {
-            gs.iter()
-                .filter(|&&g| db.genes[g as usize].strand == st)
-                .map(|&g| {
-                    let u = &unions[g as usize];
-                    let i = u.partition_point(|x| x.1 <= s0);
-                    let on_exon = i < u.len() && u[i].0 < e0;
-                    if on_exon { dens[g as usize].0 } else { dens[g as usize].1 }
-                })
+/// over the strand's genes), normalised; an even share where no gene of any strand covers it. Into `d` (`gs`: a buffer).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn strand_weights(cand: &[u8], db: &JcDb, cid: u32, unions: &[Vec<(i64, i64)>], dens: &[(f32, f32)], s0: i64, e0: i64, gs: &mut Vec<u32>, d: &mut Vec<f32>) {
+    db.genes_overlapping_into(cid, s0, e0, gs);
+    d.clear();
+    d.extend(cand.iter().map(|&st| {
+        gs.iter()
+            .filter(|&&g| db.genes[g as usize].strand == st)
+            .map(|&g| {
+                let u = &unions[g as usize];
+                let i = u.partition_point(|x| x.1 <= s0);
+                let on_exon = i < u.len() && u[i].0 < e0;
+                if on_exon { dens[g as usize].0 } else { dens[g as usize].1 }
+            })
                 .fold(0.0f32, f32::max)
-        })
-        .collect();
+    }));
     let t: f32 = d.iter().sum();
     if t > 0.0 {
-        d.iter().map(|x| x / t).collect()
+        d.iter_mut().for_each(|x| *x /= t);
     } else {
-        vec![1.0 / cand.len().max(1) as f32; cand.len()]
+        d.fill(1.0 / cand.len().max(1) as f32);
     }
 }
 
@@ -235,34 +240,40 @@ pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>
                 Some(st) if !flip.is_empty() && k.j.iter().any(|&(js, je)| flip.contains(&(chrom, st, js as i64, je as i64))) => Some(if st == b'+' { b'-' } else { b'+' }),
                 r => r,
             };
-            let mut hits: Vec<(u32, u32)> = Vec::new();
-            let mut strands: Vec<u8> = Vec::new();
-            for (i, &(js, je)) in k.j.iter().enumerate() {
-                let (js, je) = (js as i64, je as i64);
-                let (la, ra) = k.anchors(i);
-                if je - js < p.min_intron || je - js > p.max_intron || !anchors_ok(a, i, n, la, ra) {
-                    continue;
-                }
-                let st = junc_strand(req, k.xs, p.strand, || db_cid[chrom as usize].and_then(|cid| db.unwrap().annotated_strand(cid, js, je)));
-                if let Some(&(l, fi)) = ix.junc.get(&(chrom, st, js, je)) {
-                    hits.push((l, fi));
-                    if !strands.contains(&st) {
-                        strands.push(st);
+            scratch(|x| {
+                let Scratch { hits, strands, key, .. } = x;
+                strands.clear();
+                for (i, &(js, je)) in k.j.iter().enumerate() {
+                    let (js, je) = (js as i64, je as i64);
+                    let (la, ra) = k.anchors(i);
+                    if je - js < p.min_intron || je - js > p.max_intron || !anchors_ok(a, i, n, la, ra) {
+                        continue;
+                    }
+                    let st = junc_strand(req, k.xs, p.strand, || db_cid[chrom as usize].and_then(|cid| db.unwrap().annotated_strand(cid, js, je)));
+                    if let Some(&(l, fi)) = ix.junc.get(&(chrom, st, js, je)) {
+                        hits.push((l, fi));
+                        if !strands.contains(&st) {
+                            strands.push(st);
+                        }
                     }
                 }
-            }
-            // the crossed sites of every block: the strand of the read, else the strands of its junctions, else every strand
-            let cand: Vec<u8> = match req {
-                Some(st) => vec![st],
-                None if !strands.is_empty() => strands,
-                None => ix.strands.get(&chrom).cloned().unwrap_or_default(),
-            };
-            for (s0, e0) in k.blocks() {
-                for &st in &cand {
-                    ix.crossed(chrom, st, s0, e0, a, &mut hits);
+                // the crossed sites of every block: the strand of the read, else the strands of its junctions, else every strand
+                let one;
+                let cand: &[u8] = match req {
+                    Some(st) => {
+                        one = [st];
+                        &one
+                    }
+                    None if !strands.is_empty() => strands,
+                    None => ix.strands.get(&chrom).map_or(&[], |v| &v[..]),
+                };
+                for (s0, e0) in k.block_iter() {
+                    for &st in cand {
+                        ix.crossed(chrom, st, s0, e0, a, hits);
+                    }
                 }
-            }
-            add_hits(acc, &mut hits, k.merged(), c as f32, (k.start0() + k.end0()) as f64 / 2.0);
+                add_hits(acc, hits, key, k.merged(), c as f32, (k.start0() + k.end0()) as f64 / 2.0);
+            });
         });
         // unstranded: an unspliced fragment over loci of both strands is shared between them by the strands' expected coverage
         // there (`strand_weights`; the densities of this sample's genes, `gene_density`)
@@ -277,28 +288,33 @@ pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>
             let chrom = map[k.ref_id as usize];
             let (s0, e0) = (k.start0 as i64, k.end0());
             let mid = (s0 + e0) as f64 / 2.0;
-            match req {
-                Some(st) => {
-                    let mut hits: Vec<(u32, u32)> = Vec::new();
-                    ix.crossed(chrom, st, s0, e0, a, &mut hits);
-                    add_hits(acc, &mut hits, k.merged(), c as f32, mid);
-                }
-                None => {
-                    let cand: Vec<u8> = ix.strands.get(&chrom).cloned().unwrap_or_default();
-                    let w = match (db, dens_ctx.as_ref(), dens.as_ref(), db_cid[chrom as usize]) {
-                        (Some(db), Some(u), Some(d), Some(cid)) if cand.len() > 1 => strand_weights(&cand, db, cid, u, d, s0, e0),
-                        _ => vec![1.0; cand.len()],
-                    };
-                    for (&st, &wt) in cand.iter().zip(&w) {
-                        if wt <= 0.0 {
-                            continue;
+            scratch(|x| {
+                let Scratch { hits, key, genes, w, .. } = x;
+                match req {
+                    Some(st) => {
+                        ix.crossed(chrom, st, s0, e0, a, hits);
+                        add_hits(acc, hits, key, k.merged(), c as f32, mid);
+                    }
+                    None => {
+                        let cand: &[u8] = ix.strands.get(&chrom).map_or(&[], |v| &v[..]);
+                        let weighed = match (db, dens_ctx.as_ref(), dens.as_ref(), db_cid[chrom as usize]) {
+                            (Some(db), Some(u), Some(d), Some(cid)) if cand.len() > 1 => {
+                                strand_weights(cand, db, cid, u, d, s0, e0, genes, w);
+                                true
+                            }
+                            _ => false,
+                        };
+                        for (i, &st) in cand.iter().enumerate() {
+                            let wt = if weighed { w[i] } else { 1.0 };
+                            if wt <= 0.0 {
+                                continue;
+                            }
+                            ix.crossed(chrom, st, s0, e0, a, hits);
+                            add_hits(acc, hits, key, k.merged(), c as f32 * wt, mid);
                         }
-                        let mut hits: Vec<(u32, u32)> = Vec::new();
-                        ix.crossed(chrom, st, s0, e0, a, &mut hits);
-                        add_hits(acc, &mut hits, k.merged(), c as f32 * wt, mid);
                     }
                 }
-            }
+            });
         });
         accs.extend(ex);
         let mut m = Acc::new();

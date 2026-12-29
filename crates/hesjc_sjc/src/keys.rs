@@ -166,14 +166,16 @@ impl SpKey {
     }
     /// Aligned blocks [s, e).
     pub fn blocks(&self) -> Vec<(i64, i64)> {
+        self.block_iter().collect()
+    }
+    /// [`blocks`](Self::blocks) without the vector.
+    pub fn block_iter(&self) -> impl ExactSizeIterator<Item = (i64, i64)> + '_ {
         let n = self.j.len();
-        let mut v = Vec::with_capacity(n + 1);
-        v.push((self.start0(), self.j[0].0 as i64));
-        for k in 1..n {
-            v.push((self.j[k - 1].1 as i64, self.j[k].0 as i64));
-        }
-        v.push((self.j[n - 1].1 as i64, self.end0()));
-        v
+        (0..n + 1).map(move |k| {
+            let s = if k == 0 { self.start0() } else { self.j[k - 1].1 as i64 };
+            let e = if k == n { self.end0() } else { self.j[k].0 as i64 };
+            (s, e)
+        })
     }
     /// (left block length, right block length) around junction `k` (regtools anchors).
     pub fn anchors(&self, k: usize) -> (i64, i64) {

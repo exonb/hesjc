@@ -3,7 +3,7 @@
 //! library are the loci's (`count_loci`), so a stretch's coverage and a site's crossings match the pattern tables.
 use super::build::{anchors_ok, junc_strand};
 use super::count::{gene_density, strand_weights};
-use super::types::LocusParams;
+use super::types::{scratch, LocusParams, Scratch};
 use crate::indexer::jcdb::JcDb;
 use crate::indexer::sjc::{LibType, Sjc};
 use crate::jmat::chrom_table;
@@ -76,30 +76,35 @@ pub fn sjcs__cover(sjcs: &[&Sjc], p: &LocusParams, db: Option<&JcDb>, c: &Cover,
             let ch = map[k.ref_id as usize];
             let Some(cc) = to_c[ch as usize] else { return };
             let n = k.j.len();
-            let mut cand: Vec<u8> = Vec::new();
-            for (i, &(js, je)) in k.j.iter().enumerate() {
-                let (js, je) = (js as i64, je as i64);
-                let (la, ra) = k.anchors(i);
-                if je - js < p.min_intron || je - js > p.max_intron || !anchors_ok(a, i, n, la, ra) {
-                    continue;
-                }
-                let st = junc_strand(req, k.xs, p.strand, || db_cid[ch as usize].and_then(|cid| db.unwrap().annotated_strand(cid, js, je)));
-                if !cand.contains(&st) {
-                    cand.push(st);
-                }
-            }
-            if cand.is_empty() {
-                cand = req.map_or_else(|| strands.get(&cc).cloned().unwrap_or_default(), |st| vec![st]);
-            }
-            let mut hits = Vec::new();
-            for &st in &cand {
-                if let Some(r) = runs.get(&(cc, st)) {
-                    for (s0, e0) in k.blocks() {
-                        r.hit(s0, e0, a, &mut hits);
+            scratch(|x| {
+                let Scratch { rows: hits, strands: cand, .. } = x;
+                cand.clear();
+                for (i, &(js, je)) in k.j.iter().enumerate() {
+                    let (js, je) = (js as i64, je as i64);
+                    let (la, ra) = k.anchors(i);
+                    if je - js < p.min_intron || je - js > p.max_intron || !anchors_ok(a, i, n, la, ra) {
+                        continue;
+                    }
+                    let st = junc_strand(req, k.xs, p.strand, || db_cid[ch as usize].and_then(|cid| db.unwrap().annotated_strand(cid, js, je)));
+                    if !cand.contains(&st) {
+                        cand.push(st);
                     }
                 }
-            }
-            put(acc, &mut hits, cnt as f32);
+                if cand.is_empty() {
+                    match req {
+                        Some(st) => cand.push(st),
+                        None => cand.extend_from_slice(strands.get(&cc).map_or(&[], |v| &v[..])),
+                    }
+                }
+                for &st in cand.iter() {
+                    if let Some(r) = runs.get(&(cc, st)) {
+                        for (s0, e0) in k.block_iter() {
+                            r.hit(s0, e0, a, hits);
+                        }
+                    }
+                }
+                put(acc, hits, cnt as f32);
+            });
         });
         // the loci's when they were counted on these samples, else made here
         let dens = match given.map(|d| &d[si]) {
@@ -110,18 +115,31 @@ pub fn sjcs__cover(sjcs: &[&Sjc], p: &LocusParams, db: Option<&JcDb>, c: &Cover,
             let ch = map[k.ref_id as usize];
             let Some(cc) = to_c[ch as usize] else { return };
             let (s0, e0) = (k.start0 as i64, k.end0());
-            let cand: Vec<u8> = req.map_or_else(|| strands.get(&cc).cloned().unwrap_or_default(), |st| vec![st]);
-            let w = match (db, unions.as_ref(), dens.as_ref(), db_cid[ch as usize]) {
-                (Some(db), Some(u), Some(d), Some(cid)) if req.is_none() && cand.len() > 1 => strand_weights(&cand, db, cid, u, d, s0, e0),
-                _ => vec![1.0; cand.len()],
-            };
-            let mut hits = Vec::new();
-            for (&st, &wt) in cand.iter().zip(&w) {
-                if let Some(r) = runs.get(&(cc, st)).filter(|_| wt > 0.0) {
-                    r.hit(s0, e0, a, &mut hits);
-                    put(acc, &mut hits, cnt as f32 * wt);
+            let one;
+            let cand: &[u8] = match req {
+                Some(st) => {
+                    one = [st];
+                    &one
                 }
-            }
+                None => strands.get(&cc).map_or(&[], |v| &v[..]),
+            };
+            scratch(|x| {
+                let Scratch { rows: hits, genes, w, .. } = x;
+                let weighed = match (db, unions.as_ref(), dens.as_ref(), db_cid[ch as usize]) {
+                    (Some(db), Some(u), Some(d), Some(cid)) if req.is_none() && cand.len() > 1 => {
+                        strand_weights(cand, db, cid, u, d, s0, e0, genes, w);
+                        true
+                    }
+                    _ => false,
+                };
+                for (i, &st) in cand.iter().enumerate() {
+                    let wt = if weighed { w[i] } else { 1.0 };
+                    if let Some(r) = runs.get(&(cc, st)).filter(|_| wt > 0.0) {
+                        r.hit(s0, e0, a, hits);
+                        put(acc, hits, cnt as f32 * wt);
+                    }
+                }
+            });
         }));
         let mut col = vec![0f32; rows];
         for acc in accs {

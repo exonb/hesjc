@@ -33,7 +33,7 @@ pub fn sjcs__gaps(db: &JcDb, sjcs: &[&Sjc], gaps: &[Gap], p: &EvParams) -> Vec<V
                 add(k.ref_id, st, (k.start0 as i64, k.end0()), c);
             }
             for (k, c, st) in pol.iter_splice(s) {
-                k.blocks().iter().for_each(|&b| add(k.ref_id, st, b, c));
+                k.block_iter().for_each(|b| add(k.ref_id, st, b, c));
             }
             n
         })

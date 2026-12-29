@@ -375,7 +375,7 @@ pub fn count_sample(db: &JcDb, s: &Sjc, keep: &Keep, pieces: &Pieces, lib: LibTy
                         *junc.entry((cs(cid, x), a, b)).or_insert(0) += c;
                     }
                 }
-                for (a, b) in k.blocks() {
+                for (a, b) in k.block_iter() {
                     add(a, b, c as i64, strands(rs));
                 }
             }

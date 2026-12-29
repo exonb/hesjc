@@ -119,7 +119,7 @@ pub fn query(files: &[PathBuf], loci: &[Locus]) -> Result<Vec<Answer>> {
                 for (k, c) in pol.splice_tables(s)[*t].iter_blocks(blocks.iter().copied()) {
                     let Some(at) = by_ref[k.ref_id as usize].filter(|_| pol.splice(&k).is_some()) else { continue };
                     seen.clear();
-                    for (a, b) in k.blocks() {
+                    for (a, b) in k.block_iter() {
                         for (x, y, l) in at.over(a, b) {
                             let h = p.hits.entry(l).or_default();
                             h.bases += (b.min(y) - a.max(x)) as u64 * c as u64;

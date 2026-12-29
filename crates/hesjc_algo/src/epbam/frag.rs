@@ -57,7 +57,7 @@ impl Frags {
                 let b0 = f.blk.len() as u32;
                 // gaps shorter than MIN_INTRON are deletions, not splice junctions (SGSeq counts N operations only)
                 let mut nb = 0u16;
-                for (a, b) in k.blocks() {
+                for (a, b) in k.block_iter() {
                     let (a, b) = (a as i32, b as i32);
                     match f.blk.last_mut() {
                         Some(l) if nb > 0 && a - l.1 < MIN_INTRON => l.1 = b,

@@ -5,7 +5,8 @@
 //! (the first two principal components; umap-learn defaults to a spectral start).
 
 use crate::types::Graph;
-use he_par::{chunks_mut, par_mut, Par};
+use he_gpu::Resident;
+use he_par::{par_mut, Par};
 
 pub struct Params {
     pub min_dist: f64,
@@ -51,15 +52,65 @@ pub fn find_ab(spread: f64, min_dist: f64) -> (f64, f64) {
     (a, b)
 }
 
-fn clip(v: f64) -> f64 {
-    v.clamp(-4.0, 4.0)
-}
-
 /// Hash of a few integers to a uniform u64 (SplitMix64 finaliser).
 fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+/// The move of node i in one epoch: attraction along its fired edges, repulsion from their negative samples (in f32;
+/// the GPU and the pool can differ in the last bits of a division, so layouts agree to the eye, not to the bit).
+#[he_gpu::kernel(cost = 1 + (indptr[i as usize + 1] - indptr[i as usize]) as u64 * 4, min = 1 << 16)]
+fn step(i: Col<u32>, y: Tab<f32>, indptr: Tab<u32>, nbr: Tab<u32>, fire: Tab<u32>, a: f32, b: f32, alpha: f32, seed: u64, epoch: u32, n: u32, out: Out<[f32; 2]>) {
+    fn mix(z0: u64) -> u64 {
+        let z1 = (z0 ^ (z0 >> 30)) * 0xBF58_476D_1CE4_E5B9u64;
+        let z2 = (z1 ^ (z1 >> 27)) * 0x94D0_49BB_1331_11EBu64;
+        z2 ^ (z2 >> 31)
+    }
+    fn clip(v: f32) -> f32 {
+        v.clamp(-4.0, 4.0)
+    }
+    let xi = y[i * 2];
+    let yi = y[i * 2 + 1];
+    let mut gx = 0.0;
+    let mut gy = 0.0;
+    for e in indptr[i]..indptr[i + 1] {
+        let f = fire[e];
+        if f == 0 {
+            continue;
+        }
+        let j = nbr[e];
+        let dx = xi - y[j * 2];
+        let dy = yi - y[j * 2 + 1];
+        let d2 = dx * dx + dy * dy;
+        if d2 > 0.0 {
+            // umap-learn moves both ends of an edge; here each end moves along its own directed edge, twice
+            let c = -2.0 * a * b * d2.powf(b - 1.0) / (a * d2.powf(b) + 1.0);
+            gx += 2.0 * clip(c * dx);
+            gy += 2.0 * clip(c * dy);
+        }
+        for s in 0..f - 1 {
+            let h = mix(seed ^ (epoch as u64) * 0x9E37_79B9_7F4A_7C15u64 ^ (e as u64) * 0xD6E8_FEB8_6659_FD93u64 ^ (s as u64) * 0xA076_1D64_78BD_642Fu64);
+            let k = (((h >> 32) * (n as u64)) >> 32) as u32;
+            if k == i {
+                continue;
+            }
+            let dx = xi - y[k * 2];
+            let dy = yi - y[k * 2 + 1];
+            let d2 = dx * dx + dy * dy;
+            if d2 > 0.0 {
+                let c = 2.0 * b / ((0.001 + d2) * (a * d2.powf(b) + 1.0));
+                gx += clip(c * dx);
+                gy += clip(c * dy);
+            } else {
+                gx += 4.0;
+                gy += 4.0;
+            }
+        }
+    }
+    // the moves of one epoch are summed before they are applied: cap the total like a single step
+    out = [clip(gx) * alpha, clip(gy) * alpha];
 }
 
 /// Scale every axis of an n x 2 layout to [0, 10].
@@ -89,6 +140,9 @@ pub fn layout(g: &Graph, init: &[f64], p: &Params) -> Vec<f64> {
     let mut y = init.to_vec();
     rescale(&mut y);
     let mut delta = vec![0.0f64; n * 2];
+    let nodes: Vec<u32> = (0..n as u32).collect();
+    let indptr = Resident::new(g.indptr.iter().map(|&e| e as u32).collect());
+    let nbr = Resident::new(g.nbr.clone());
     let seed = mix(p.seed ^ 0x5DEE_CE66_D1CE_4E5B);
     for epoch in 0..p.epochs {
         let alpha = 1.0 - epoch as f64 / ne;
@@ -103,48 +157,9 @@ pub fn layout(g: &Graph, init: &[f64], p: &Params) -> Vec<f64> {
                 *f = 1 + k;
             }
         });
-        let yr = &y;
-        chunks_mut(&mut delta, 2).enumerate().for_each(|(i, dv)| {
-            let (mut gx, mut gy) = (0.0, 0.0);
-            let (xi, yi) = (yr[i * 2], yr[i * 2 + 1]);
-            for e in g.indptr[i]..g.indptr[i + 1] {
-                let f = fire[e];
-                if f == 0 {
-                    continue;
-                }
-                let j = g.nbr[e] as usize;
-                let dx = xi - yr[j * 2];
-                let dy = yi - yr[j * 2 + 1];
-                let d2 = dx * dx + dy * dy;
-                if d2 > 0.0 {
-                    // umap-learn moves both ends of an edge; here each end moves along its own directed edge, twice
-                    let c = -2.0 * a * b * d2.powf(b - 1.0) / (a * d2.powf(b) + 1.0);
-                    gx += 2.0 * clip(c * dx);
-                    gy += 2.0 * clip(c * dy);
-                }
-                for s in 0..(f - 1) as u64 {
-                    let h = mix(seed ^ (epoch as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (e as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ s.wrapping_mul(0xA076_1D64_78BD_642F));
-                    let k = ((h >> 32) * n as u64 >> 32) as usize;
-                    if k == i {
-                        continue;
-                    }
-                    let dx = xi - yr[k * 2];
-                    let dy = yi - yr[k * 2 + 1];
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > 0.0 {
-                        let c = 2.0 * b / ((0.001 + d2) * (a * d2.powf(b) + 1.0));
-                        gx += clip(c * dx);
-                        gy += clip(c * dy);
-                    } else {
-                        gx += 4.0;
-                        gy += 4.0;
-                    }
-                }
-            }
-            // the moves of one epoch are summed before they are applied: cap the total like a single step
-            dv[0] = clip(gx) * alpha;
-            dv[1] = clip(gy) * alpha;
-        });
+        let yf: Vec<f32> = y.iter().map(|&v| v as f32).collect();
+        let dv = step(&nodes, &yf, &indptr, &nbr, &fire, a as f32, b as f32, alpha as f32, seed, epoch as u32, n as u32);
+        delta.iter_mut().zip(dv.iter().flatten()).for_each(|(d, &v)| *d = v as f64);
         par_mut(&mut y).zip(&delta).for_each(|(v, d)| *v += d);
     }
     y

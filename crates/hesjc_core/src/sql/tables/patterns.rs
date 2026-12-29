@@ -220,7 +220,7 @@ pub(super) mod depth {
             }
         };
         for t in pol.splice_tables(s) {
-            records(x, t, u.r, &at, f.want).filter(|r| pol.splice(&r.0).is_some()).for_each(|(k, c)| k.blocks().into_iter().for_each(|(a, b)| add(a, b, c)));
+            records(x, t, u.r, &at, f.want).filter(|r| pol.splice(&r.0).is_some()).for_each(|(k, c)| k.block_iter().for_each(|(a, b)| add(a, b, c)));
         }
         for t in pol.exon_tables(s) {
             records(x, t, u.r, &at, f.want).filter(|r| pol.exon(&r.0).is_some()).for_each(|(k, c)| add(k.start0 as i64, k.end0(), c));

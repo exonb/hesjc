@@ -127,6 +127,26 @@ pub(crate) struct Index {
 /// (locus, sorted features, merged) -> observations of one sample
 pub(crate) type Acc = AHashMap<(u32, Vec<u32>, bool), (f32, f64)>;
 
+/// The buffers of the per-read counting of one thread (no allocation per read).
+#[derive(Default)]
+pub(crate) struct Scratch {
+    pub(crate) hits: Vec<(u32, u32)>,
+    pub(crate) rows: Vec<u32>,
+    pub(crate) strands: Vec<u8>,
+    pub(crate) key: (u32, Vec<u32>, bool),
+    pub(crate) genes: Vec<u32>,
+    pub(crate) w: Vec<f32>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::default();
+}
+
+/// `f` on this thread's [`Scratch`] (not re-entered: a read's counting calls no other counting).
+pub(crate) fn scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
+    SCRATCH.with(|s| f(&mut s.borrow_mut()))
+}
+
 /// One class of a view and its observations per sample.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Class {

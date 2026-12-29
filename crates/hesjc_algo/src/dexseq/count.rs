@@ -152,7 +152,7 @@ pub fn sjcs__dxsamples(db: &JcDb, sjcs: &[&Sjc], bins: &Bins, lib: LibType) -> V
                 for (k, n) in tab.iter_ref(r) {
                     let Some(req) = jpol.splice(&k) else { continue };
                     blk.clear();
-                    for (a, b) in k.blocks() {
+                    for (a, b) in k.block_iter() {
                         match blk.last_mut() {
                             Some(l) if a - l.1 < MIN_INTRON => l.1 = b,
                             _ => blk.push((a, b)),

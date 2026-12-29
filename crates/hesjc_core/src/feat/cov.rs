@@ -70,7 +70,7 @@ impl CovFn {
                     Some(st) if want.is_some() && st != want => continue,
                     _ => {}
                 }
-                for (a, b) in k.blocks() {
+                for (a, b) in k.block_iter() {
                     if b > a {
                         up.push((a as u32, c));
                         down.push((b as u32, c));
@@ -264,7 +264,7 @@ pub fn sample_blocks(s: &Sjc, r: u32, pol: &ReadPolicy) -> Vec<(i64, i64)> {
             if pol.splice(&k).is_none() {
                 continue;
             }
-            for (a, b) in k.blocks() {
+            for (a, b) in k.block_iter() {
                 if b > a {
                     ev.push((a, c as i64));
                     ev.push((b, -(c as i64)));
@@ -286,7 +286,7 @@ pub fn sample_blocks(s: &Sjc, r: u32, pol: &ReadPolicy) -> Vec<(i64, i64)> {
 
 /// Total aligned bases of a sample under the coverage policy (size factor input).
 pub fn sample_bases(s: &Sjc, pol: &ReadPolicy) -> f64 {
-    let a: f64 = pol.iter_splice(s).map(|(k, c, _)| c as f64 * k.blocks().iter().map(|b| (b.1 - b.0) as f64).sum::<f64>()).sum();
+    let a: f64 = pol.iter_splice(s).map(|(k, c, _)| c as f64 * k.block_iter().map(|b| (b.1 - b.0) as f64).sum::<f64>()).sum();
     let b: f64 = pol.iter_exon(s).map(|(k, c, _)| c as f64 * k.alen as f64).sum();
     a + b
 }
