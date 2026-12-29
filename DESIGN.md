@@ -283,33 +283,30 @@ Older files (v4–v7) are upgraded from themselves, because their BAM may be gon
 back and compared record by record with the original, then renamed over it. They get the tables of a scan of their BAM
 without the quality marks; v6 and older also lack the indel detail. Both need a rescan.
 
-## 8. Annotation: `.jcdb`
+## 8. Annotation: `.hanno` (he_ref)
 
-One `.jcdb` per GTF, next to it, shared by every project using that GTF. It stores genes with their unique exons and
-transcripts as exon lists, biotypes, transcript tags (MANE, canonical, basic, RefSeq, predicted), CDS and codon spans,
-and a main transcript (MANE, else canonical, else longest CDS, else longest). Blocks of 256 genes are deflated
-separately, so one gene is a one-block read. Junction and splice-site lookup tables are rebuilt at load: cheap to
-derive, large to store. Exon classes such as poison exons (internal NMD exons that overlap no coding exon) are derived
-too.
+The annotation is a he_ref annotation file (`.hanno`, hetools `he_ref`): one per GTF, built beside it on first use (the GTF
+plain or gzip) and rebuilt when the GTF or the build rules change; `--jcdb` takes the GTF, the `.hanno`, or a genome folder
+holding `anno.hanno` (`heref fetch` makes those, Ensembl with NCBI RefSeq merged in). An old `.jcdb` (v6) is still read.
+The file holds genes with their distinct exons and introns, transcripts as exon lists, biotypes, transcript tags (MANE,
+canonical, basic, NCBI, predicted), CDS and codon spans, a main transcript (MANE, else canonical, else longest CDS, else
+longest), the junction and splice-site tables and a name index; it is mapped, not parsed.
 
-Two identities: the fingerprint of the GTF file (cache validity) and a content fingerprint of the gene models,
-whatever file they came from (what tables derived from an annotation are keyed on).
+Only protein-coding and lncRNA genes are read (with all their transcripts; an NCBI-only gene by its NCBI biotype): the
+genes counts, DEG and splicing use. In memory the genes are the jcdb model (`JcDb`): sorted by chromosome name, start and id, ids and names quoted as in the
+GTF, transcripts in the order of the file (by start within a gene). Exon classes such as poison exons (internal NMD exons
+that overlap no coding exon) and the lookup tables are derived at load. `JcDb::open` is the random-access view: genes
+converted on demand, in blocks of 256.
 
-### 8.1 Ensembl + RefSeq (experimental)
+The content fingerprint of the gene models (ids, strands, exons), whatever file they came from, keys the tables derived
+from an annotation.
 
-Ensembl transcripts are well curated but miss many models RefSeq has, predicted (XM/XR) ones above all. `--add-gtf`
-adds RefSeq transcripts to an Ensembl base without changing any base gene:
+### 8.1 Ensembl + RefSeq
 
-1. A transcript is (chromosome, strand, transcript id): RefSeq uses the symbol as gene id, shared by loci on several
-   chromosomes. Transcripts on sequences the base lacks (alternative loci, patches) are dropped.
-2. Its intron chain equals a base transcript's → nothing added; the base transcript is tagged RefSeq.
-3. Single-exon transcript inside a base gene → dropped: it would only add ends inside a known gene.
-4. Otherwise it joins the overlapping base gene on its strand that shares the most splice sites with it, then the most
-   exonic bases.
-5. No such gene → grouped with other orphans that share exons on the same strand into a new gene.
-
-Chromosome names are matched after adding a `chr` prefix where missing; RefSeq accession names (`NC_…`) are not mapped,
-so the added GTF must use UCSC or Ensembl sequence names.
+`hesjc jcdb --gtf ENSEMBL.gtf.gz --add-gtf REFSEQ.gtf.gz --report ASSEMBLY_REPORT --fasta GENOME` builds the merged file
+(he_ref `anno::merge`, Ensembl primary): an NCBI transcript with the intron chain of an Ensembl one gives it its NCBI id;
+another joins the overlapping gene sharing the most splice sites, else the gene of its NCBI gene, else a new gene
+`ncbi:<GeneID>`. Nothing is dropped. RefSeq sequence names are mapped through the assembly report.
 
 ## 9. Novel exons and labels of the annotation
 
@@ -404,7 +401,7 @@ per-sample table, so a cohort is one table.
 | `reads` | sample x pattern (`chrom, start, end, introns, strand, reads, multi, ...`); fragments, unfiltered, with their marks | patterns |
 | `depth` | sample x run of equal depth above 0 (`chrom, start, end, length, depth, bases`), cut at the region; mean depth is `sum(bases)` / length of the region | patterns |
 | `alleles` | sample x position (`chrom, pos, ref, a, c, g, t, depth, alt`) | allele section |
-| `genes`, `transcripts`, `exons` | the annotation | `.jcdb` (`--jcdb`) |
+| `genes`, `transcripts`, `exons` | the annotation | `.hanno` / GTF (`--jcdb`) |
 
 ### 12.2 The language
 

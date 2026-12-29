@@ -21,14 +21,11 @@ pub const KEY: usize = 6;
 pub const KEYS: [usize; 3] = [2, 4, 6];
 pub const NT: usize = 4;
 
-fn nbits(ix: &Index, dir: &Path) -> Result<Vec<u64>> {
-    let raw = std::fs::read(dir.join("nruns.u32"))?;
+fn nbits(ix: &Index) -> Result<Vec<u64>> {
     let len = ix.meta.genome_len as usize;
     let mut v = vec![0u64; len.div_ceil(64) + 1];
-    for r in raw.chunks_exact(8) {
-        let s = u32::from_le_bytes(r[..4].try_into().unwrap()) as usize;
-        let e = u32::from_le_bytes(r[4..].try_into().unwrap()) as usize;
-        for p in s..e {
+    for &(s, e) in ix.nruns() {
+        for p in s as usize..e as usize {
             v[p >> 6] |= 1 << (p & 63);
         }
     }
@@ -72,10 +69,13 @@ fn short_key(t: usize, key6: u32, k: usize) -> usize {
     if t < 2 { (key6 >> (2 * (KEY - k))) as usize } else { (key6 & ((1u32 << (2 * k)) - 1)) as usize }
 }
 
-pub fn build(dir: &Path) -> Result<()> {
+/// The motif tables of an index (`tables_dir`).
+pub fn build(index: &Path) -> Result<()> {
     let t0 = std::time::Instant::now();
-    let ix = Index::open_genome(dir)?;
-    let nb = nbits(&ix, dir)?;
+    let ix = Index::open_genome(index)?;
+    let nb = nbits(&ix)?;
+    let dir = &crate::tables_dir(index);
+    std::fs::create_dir_all(dir)?;
     let mut ranges = vec![];
     for c in &ix.meta.contigs {
         let (s, e) = (c.start as usize, (c.start + c.len) as usize);

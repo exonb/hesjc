@@ -1,5 +1,5 @@
 //! The data of a query; the other modules of `sql` are functions over them.
-use crate::indexer::jcdb::file::JcFile;
+use crate::indexer::jcdb::anno::Anno;
 use crate::indexer::sjc::{LibType, Sjc};
 use crate::query::{Locus, Places};
 use std::cmp::Ordering;
@@ -188,7 +188,7 @@ pub struct Sample {
 /// What queries run on: the samples in the order given and the annotation, headers and indexes in memory, blocks on disk
 pub struct Set {
     pub samples: Vec<Sample>,
-    pub anno: Option<JcFile>,
+    pub anno: Option<Anno>,
 }
 
 /// What a query says beside its rows

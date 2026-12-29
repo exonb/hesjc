@@ -166,21 +166,26 @@ pub(crate) enum Cmd {
         #[arg(short = 'o', long = "out")]
         out: PathBuf,
     },
-    /// GTF -> .jcdb annotation index
+    /// GTF (plain or .gz) -> the annotation file (.hanno, he_ref) beside it; every command builds it on first use, this one
+    /// rebuilds it, or merges an NCBI RefSeq annotation in
     Jcdb {
-        /// project file (gtf or db_dir + species, jcdb_dir, only_chrom)
+        /// project file (gtf or db_dir + species, jcdb_dir)
         #[arg(value_name = "CONFIG")]
         config: Option<PathBuf>,
         #[arg(long)]
         gtf: Option<PathBuf>,
         #[arg(short = 'o', long = "out")]
         out: Option<PathBuf>,
-        #[arg(long = "only-chrom")]
-        only_chrom: Option<String>,
-        /// experimental: a second annotation whose transcripts are merged in by coordinates (NCBI RefSeq GTF, plain or .gz): same intron chain =
-        /// the base transcript is flagged, otherwise added to the base gene sharing the most splice sites, or to a new gene
+        /// an NCBI RefSeq GTF merged in by coordinates (Ensembl primary: same intron chain = the Ensembl transcript takes the
+        /// NCBI id; others join the gene sharing the most splice sites, or the gene of their NCBI gene)
         #[arg(long = "add-gtf")]
         add_gtf: Option<PathBuf>,
+        /// the NCBI assembly report of --add-gtf (RefSeq accessions -> chromosome names)
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// the genome (FASTA or .hseq): chromosome lengths and the splice-motif check of --add-gtf
+        #[arg(long)]
+        fasta: Option<PathBuf>,
     },
     /// rewrite older .sjc files (v4 - v9) in the current format v10, each checked to read back pattern by pattern as the old file
     /// (less its unspliced secondary alignments, which v8 and later do not keep) before it replaces it; v8 and v9 files are also read

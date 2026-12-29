@@ -92,7 +92,7 @@ impl<'a> GeneOf<'a> {
     /// The gene with the most bases of the blocks in its exons; with `introns`, when no exon is touched, in its span. Of equals the
     /// one protein-coding gene (a read-through transcript of a neighbour or a non-coding gene shares its exons).
     pub fn most(&self, cid: u32, blocks: &[(i64, i64)], req: Option<u8>, introns: bool) -> Result<u32, bool> {
-        use hesjc_jcdb::gtf::bio;
+        use hesjc_ref::gtf::bio;
         // (exonic, spanned bases, coding) of every gene met
         let mut v: Vec<(i64, i64, bool, u32)> = Vec::new();
         for &(s, e) in blocks {

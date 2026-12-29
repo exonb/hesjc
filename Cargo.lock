@@ -92,6 +92,10 @@ name = "he_block"
 version = "0.1.0"
 
 [[package]]
+name = "he_cli"
+version = "0.1.0"
+
+[[package]]
 name = "he_csv"
 version = "0.1.0"
 
@@ -147,6 +151,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "he_gtf"
+version = "0.1.0"
+dependencies = [
+ "he_par",
+]
+
+[[package]]
 name = "he_h5"
 version = "0.1.0"
 dependencies = [
@@ -176,6 +187,10 @@ dependencies = [
  "he_block",
  "he_rec",
 ]
+
+[[package]]
+name = "he_iv"
+version = "0.1.0"
 
 [[package]]
 name = "he_math"
@@ -217,6 +232,33 @@ dependencies = [
 [[package]]
 name = "he_rec_derive"
 version = "0.1.0"
+
+[[package]]
+name = "he_ref"
+version = "0.1.0"
+dependencies = [
+ "he_block",
+ "he_cli",
+ "he_gtf",
+ "he_hash",
+ "he_iv",
+ "he_par",
+ "he_schema",
+ "he_seq",
+ "he_yml",
+ "he_zip",
+]
+
+[[package]]
+name = "he_schema"
+version = "0.1.0"
+
+[[package]]
+name = "he_seq"
+version = "0.1.0"
+dependencies = [
+ "he_par",
+]
 
 [[package]]
 name = "he_sra"
@@ -290,6 +332,7 @@ dependencies = [
  "he_block",
  "he_hash",
  "he_par",
+ "he_ref",
  "he_sra",
  "he_yml",
  "he_zip",
@@ -346,6 +389,7 @@ dependencies = [
  "he_out",
  "he_par",
  "he_rec",
+ "he_ref",
  "he_template",
  "he_yml",
  "he_zip",
@@ -381,21 +425,10 @@ dependencies = [
  "he_yml",
  "he_zip",
  "hesjc_bam",
- "hesjc_jcdb",
+ "hesjc_ref",
  "hesjc_scan",
  "hesjc_sjc",
  "hesjc_upgrade",
- "hesjc_util",
-]
-
-[[package]]
-name = "hesjc_jcdb"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "he_hash",
- "he_par",
- "he_zip",
  "hesjc_util",
 ]
 
@@ -424,6 +457,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hesjc_ref"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "he_block",
+ "he_hash",
+ "he_par",
+ "he_ref",
+ "he_zip",
+ "hesjc_util",
+]
+
+[[package]]
 name = "hesjc_scan"
 version = "0.1.0"
 dependencies = [
@@ -433,7 +479,7 @@ dependencies = [
  "he_yml",
  "he_zip",
  "hesjc_bam",
- "hesjc_jcdb",
+ "hesjc_ref",
  "hesjc_sjc",
  "hesjc_upgrade",
  "hesjc_util",

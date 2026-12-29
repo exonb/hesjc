@@ -12,21 +12,20 @@ pub fn run(cmd: Cmd) -> Result<()> {
     #[allow(unused_variables)]
     let log = |m: &str| eprintln!("{m}");
     match cmd {
-        Cmd::Jcdb { config, gtf, out, only_chrom, add_gtf } => {
+        Cmd::Jcdb { config, gtf, out, add_gtf, report, fasta } => {
             let inp = read_config(config.as_ref())?;
-            let gtf = proj::annotation(inp.as_ref(), gtf, None, None).0.ok_or_else(|| anyhow!("no annotation: give a project file with gtf: (or db_dir: and species:), or --gtf"))?;
-            let oc = only_chrom.or_else(|| inp.as_ref().and_then(|x| x.only_chrom.clone())).map(|c| hesjc_core::util::fmt::norm_chrom(&c));
+            let (gtf, fa) = proj::annotation(inp.as_ref(), gtf, fasta, None);
+            let gtf = gtf.ok_or_else(|| anyhow!("no annotation: give a project file with gtf: (or db_dir: and species:), or --gtf"))?;
             let dir = inp.as_ref().and_then(|x| x.jcdb_dir.as_ref().map(PathBuf::from));
-            let out = out.unwrap_or_else(|| jcdb::default_path(&gtf, oc.as_deref(), dir.as_deref()));
-            let db = match &add_gtf {
-                Some(add) => {
-                    let (fp, db, st) = jcdb::gtf_merged__jcdb(&gtf, add, oc.as_deref())?;
-                    println!("merged {}: {} transcripts read, {} off the base chromosomes, {} same intron chain as a base transcript, {} single-exon inside a base gene (not added), {} joined to base genes, {} in {} new genes", add.display(), st.read, st.off_chrom, st.same_chain, st.single_in_gene, st.joined, st.in_new_genes, st.new_genes);
-                    db.save(&out, fp)?;
-                    db
-                }
-                None => jcdb::load_or_build(&gtf, oc.as_deref(), Some(&out), true)?,
-            };
+            let src = he_ref::anno::Sources { gtf: gtf.clone(), add: add_gtf.clone(), report, fa: add_gtf.as_ref().and(fa) };
+            let out = out.unwrap_or_else(|| match &add_gtf {
+                None => jcdb::default_path(&gtf, dir.as_deref()),
+                Some(_) => src.default_path(),
+            });
+            let (db, st) = jcdb::merged(&src, Some(&out))?;
+            if let (Some(add), Some(st)) = (&add_gtf, st) {
+                println!("merged {}: {} same intron chain as an Ensembl transcript, {} joined to Ensembl genes, {} added ({} new genes); NCBI genes joined {} (+{} as aliases), gene lines only joined {} / left {}", add.display(), st.same_chain, st.joined_tx, st.added_tx, st.added_genes, st.joined_genes, st.alias_genes, st.bare_joined, st.bare_left);
+            }
             println!("{}\nwritten {}", db.summary(), out.display());
         }
         Cmd::Annot { jcdb, out } => {

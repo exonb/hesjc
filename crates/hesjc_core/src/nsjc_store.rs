@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Folder of the store of an annotation: `<annotation>.nsjc`.
 pub fn nsjc_dir(gtf: &Path, jcdb_dir: Option<&Path>) -> PathBuf {
-    jcdb::default_path(gtf, None, jcdb_dir).with_extension("nsjc")
+    jcdb::default_path(gtf, jcdb_dir).with_extension("nsjc")
 }
 
 /// The merged store of a species; None when there is none, or it was made with another annotation or structure.

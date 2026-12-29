@@ -421,10 +421,11 @@ pub fn run(o: &RunOpts) -> Result<()> {
         std::thread::spawn(move || load_cache(&p))
     });
     crate::store::set_mmap(o.mmap);
+    crate::prepare(o.index)?;
     // the repeat guard knows 16-mer counts from HEAVY_MIN on only
     ensure!(64 * o.cfg.max_hits >= crate::HEAVY_MIN as usize, "--max-hits must be >= 16");
     let ix = Index::open(o.index)?;
-    let mut r = Ref::new(&ix, o.index)?;
+    let mut r = Ref::new(&ix)?;
     r.wmemo = crate::wmemo::WinMemo::new(o.win_memo);
     if let Some(v) = o.var {
         r.var = load_var(&ix, v)?;
@@ -432,7 +433,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
     }
     let an_owned = Annot::load(&r, o.annot)?;
     let spans: Option<Vec<(u32, u32)>> = o.low_mem.then(|| an_owned.genes.iter().map(|g| (g.start, g.end)).collect());
-    let mo_owned = Motif::open(o.index, spans.as_deref(), ix.meta.genome_len)?;
+    let mo_owned = Motif::open(&crate::tables_dir(o.index), spans.as_deref(), ix.meta.genome_len)?;
     if o.low_mem {
         eprintln!("[align] low memory: {} motif positions inside genes", mo_owned.positions());
     }

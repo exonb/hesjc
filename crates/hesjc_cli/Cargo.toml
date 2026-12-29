@@ -23,6 +23,7 @@ hesjc_r3 = { workspace = true }
 hesjc_lr = { workspace = true }
 hesjc_cells = { workspace = true }
 he_h5 = { workspace = true }
+he_ref = { workspace = true }
 he_template = { workspace = true }
 he_yml = { workspace = true }
 anyhow = { workspace = true }

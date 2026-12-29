@@ -233,7 +233,7 @@ fn genes_of(list: &[Piece], samples: &[&[f32]], read_len: f64, core: bool) -> Ve
 /// The full-length transcripts of a gene (Ensembl `basic`: no fragments, retained introns; none flagged: every one): a stretch in an
 /// exon of all of them is constitutive (`in_every`)
 pub fn full_txs(g: &crate::indexer::jcdb::Gene) -> Vec<usize> {
-    let basic: Vec<usize> = (0..g.txs.len()).filter(|&t| g.tx_flags.get(t).is_some_and(|f| f & hesjc_jcdb::gtf::txf::BASIC != 0)).collect();
+    let basic: Vec<usize> = (0..g.txs.len()).filter(|&t| g.tx_flags.get(t).is_some_and(|f| f & hesjc_ref::gtf::txf::BASIC != 0)).collect();
     if basic.is_empty() { (0..g.txs.len()).collect() } else { basic }
 }
 

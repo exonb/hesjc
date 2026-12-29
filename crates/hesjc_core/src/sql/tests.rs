@@ -53,8 +53,8 @@ fn rows_groups_and_agreement_with_query() {
     let gtf = dir.join("t.gtf");
     let exon = |s: u32, e: u32, g: &str, t: &str| format!("chr2\tx\texon\t{s}\t{e}\t.\t+\t.\tgene_id \"{g}\"; gene_name \"N{g}\"; transcript_id \"{t}\"; transcript_biotype \"protein_coding\";\n");
     std::fs::write(&gtf, exon(5001, 5500, "G1", "T1") + &exon(7001, 7200, "G1", "T1") + &exon(7001, 7300, "G1", "T2") + &exon(6001, 6100, "G2", "T3")).unwrap();
-    let j = dir.join("t.jcdb");
-    jcdb::gtf__jcdb(&gtf, None).unwrap().save(&j, jcdb::fingerprint(&gtf, None)).unwrap();
+    jcdb::gtf__jcdb(&gtf, None).unwrap();
+    let j = dir.join("t.hanno");
     let set = open(&files, Some(&j)).unwrap();
 
     // the numbers of `hesjc query`, chromosome names with and without chr

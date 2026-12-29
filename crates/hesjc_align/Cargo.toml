@@ -8,6 +8,7 @@ description = "hesjc align: RNA-seq reads (FASTQ or SRA, trimmed in memory) alig
 [dependencies]
 anyhow.workspace = true
 he_block.workspace = true
+he_ref.workspace = true
 he_hash = { workspace = true, features = ["par"] }
 he_par.workspace = true
 he_yml.workspace = true

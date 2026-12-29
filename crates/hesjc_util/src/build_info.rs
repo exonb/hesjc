@@ -37,9 +37,6 @@ pub const SJC_FORMAT_BUILD: u32 = 700;
 pub const SSJC_FORMAT_BUILD: u32 = 1986;
 /// `.ssjc` with allele counts (links with barcodes).
 pub const SSJC_ALLELE_BUILD: u32 = 2108;
-/// `.jcdb`: the same.
-pub const JCDB_MIN_BUILD: u32 = 0;
-pub const JCDB_FORMAT_BUILD: u32 = 1800;
 
 /// Accept a cache file written by build `file_build` that asks for a reader of at least build `min_reader`.
 pub fn check(kind: &str, file_build: u32, min_reader: u32, min_build: u32) -> Result<()> {

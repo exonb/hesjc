@@ -13,7 +13,9 @@ pub(crate) enum AlignCmd {
     /// microexon table PREFIX.me.tsv and PREFIX.summary.tsv. Raw reads are fine: poly(G) tails and adapters are cut in memory as fastp
     /// does (PREFIX.trim.csv, PREFIX.insert.csv). A BAM only when asked for (--bam coord)
     Align(AlignArgs),
-    /// the genome index of `align`: 2-bit genome and the minimizer of every 32-mer (about 2.9 GB for mm39 / hg38, 1.5 min, 8 GB to build)
+    /// the genome folder of `align` from a FASTA (plain or gzip): seq.hseq and the seed index seed.hseed (about 3 GB for mm39 /
+    /// hg38, 1.5 min, 8 GB to build). A folder made by `heref fetch` (genome/<spec>) already is one; the motif and loci tables
+    /// (align/) are made on first use, the loci from its anno.hanno
     #[command(name = "align-index")]
     AlignIndex {
         #[arg(long)]
@@ -23,7 +25,7 @@ pub(crate) enum AlignCmd {
         #[arg(long)]
         threads: Option<usize>,
     },
-    /// the genome-wide splice-motif tables, inside an index folder
+    /// the genome-wide splice-motif tables of an index (align/ of a genome folder; made on first use anyway)
     #[command(name = "align-motif")]
     AlignMotif {
         #[arg(long)]
@@ -31,9 +33,11 @@ pub(crate) enum AlignCmd {
         #[arg(long)]
         threads: Option<usize>,
     },
-    /// the annotation of `align`: GTF -> genes.tsv, introns.tsv, transcripts.tsv (every gene type kept)
+    /// the loci of `align` from another annotation than the genome folder's: GTF (through its .hanno) or .hanno -> genes.tsv,
+    /// introns.tsv, transcripts.tsv in OUT (give it as --annot; every gene type kept)
     #[command(name = "align-annot")]
     AlignAnnot {
+        /// a GTF (plain or gzip) or a .hanno
         #[arg(long)]
         gtf: PathBuf,
         #[arg(short, long)]
@@ -114,7 +118,8 @@ pub(crate) struct FqArgs {
 pub(crate) struct AlignArgs {
     #[arg(long)]
     index: PathBuf,
-    /// folder with genes.tsv / introns.tsv / transcripts.tsv (default: the index folder)
+    /// folder with genes.tsv / introns.tsv / transcripts.tsv (default: align/ of the genome folder, made from its anno.hanno;
+    /// the folder of an older index)
     #[arg(long)]
     annot: Option<PathBuf>,
     #[command(flatten)]
@@ -224,7 +229,11 @@ pub(crate) fn run(cmd: AlignCmd) -> Result<()> {
         }
         AlignCmd::AlignAnnot { gtf, out, threads } => {
             he_par::init(threads, None);
-            hesjc_align::annot::prep(&gtf, &out)?
+            if gtf.extension().is_some_and(|e| e == he_ref::anno::EXT) {
+                hesjc_align::annot::of_anno(&he_ref::anno::AnnoFile::open(&gtf)?, &out)?
+            } else {
+                hesjc_align::annot::prep(&gtf, &out)?
+            }
         }
         AlignCmd::AlignMerge { out, files } => hesjc_align::merge::merge(&files, &out)?,
         AlignCmd::AlignQuery { index, seq, show } => query(&index, &seq, show)?,
@@ -265,7 +274,7 @@ fn align(a: &AlignArgs) -> Result<()> {
         Some(s.scan)
     };
     anyhow::ensure!(sjc.is_some() || a.bam != "none", "--no-sjc with --bam none writes no alignments");
-    let annot = a.annot.clone().unwrap_or_else(|| a.index.clone());
+    let annot = a.annot.clone().unwrap_or_else(|| hesjc_align::tables_dir(&a.index));
     let gib = |x: f64| (x * (1u64 << 30) as f64) as usize;
     hesjc_align::map::run(&hesjc_align::map::RunOpts {
         index: &a.index,
@@ -307,8 +316,9 @@ fn align(a: &AlignArgs) -> Result<()> {
 
 fn query(index: &std::path::Path, seq: &str, show: usize) -> Result<()> {
     he_par::init(None, None);
+    hesjc_align::prepare(index)?;
     let ix = hesjc_align::Index::open(index)?;
-    let r = hesjc_align::genome::Ref::new(&ix, index)?;
+    let r = hesjc_align::genome::Ref::new(&ix)?;
     let s: Vec<u8> = seq.bytes().map(hesjc_align::enc).collect::<Option<_>>().context("--seq: ACGT only")?;
     let rc: Vec<u8> = s.iter().rev().map(|&b| 3 - b).collect();
     println!("offset\tstrand\thits\tpositions");

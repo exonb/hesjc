@@ -3,7 +3,7 @@
 //! NH = 1; bases of aligned blocks (M = X), base quality >= `min_q`, `trim` bases at both ends of every block left out, N bases (read
 //! or reference) left out. Mates are counted each (an overlapping pair counts twice).
 use crate::types::Tally;
-use hesjc_jcdb::fasta::Fasta;
+use hesjc_ref::fasta::Fasta;
 use anyhow::{bail, Result};
 use hesjc_bam::record::{flag, CIGAR_D, CIGAR_EQ, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S, CIGAR_X};
 use hesjc_bam::stream::{BamStream, StreamOpts};

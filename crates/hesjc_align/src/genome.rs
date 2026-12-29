@@ -2,7 +2,6 @@
 
 use crate::Index;
 use anyhow::Result;
-use std::path::Path;
 
 /// up to 32 base codes packed low-first into a u64
 #[inline]
@@ -31,10 +30,8 @@ pub struct Ref<'a> {
 }
 
 impl<'a> Ref<'a> {
-    pub fn new(ix: &'a Index, dir: &Path) -> Result<Self> {
-        let raw = std::fs::read(dir.join("nruns.u32"))?;
-        let v: Vec<u32> = raw.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
-        let nruns = v.chunks(2).map(|c| (c[0], c[1])).collect();
+    pub fn new(ix: &'a Index) -> Result<Self> {
+        let nruns = ix.nruns().to_vec();
         let cstarts = ix.meta.contigs.iter().map(|c| c.start as u32).collect();
         let mut r = Ref { ix, nruns, cstarts, len: ix.meta.genome_len as u32, lims: vec![], var: Default::default(), wmemo: crate::wmemo::WinMemo::new(0) };
         // the last, partial bin is left to the search

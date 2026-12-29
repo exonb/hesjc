@@ -11,7 +11,7 @@ workspace = true
 [dependencies]
 hesjc_bam = { workspace = true }
 hesjc_util = { workspace = true }
-hesjc_jcdb = { workspace = true }
+hesjc_ref = { workspace = true }
 hesjc_sjc = { workspace = true }
 hesjc_upgrade = { workspace = true }
 he_hash = { workspace = true }

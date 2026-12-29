@@ -38,8 +38,9 @@ he_rec = { path = "../hetools/crates/he_rec" }
 he_hvb = { path = "../hetools/crates/he_hvb" }
 he_block = { path = "../hetools/crates/he_block" }
 he_sra = { path = "../hetools/crates/he_sra" }
+he_ref = { path = "../hetools/crates/he_ref" }
 hesjc_util = { path = "crates/hesjc_util" }
-hesjc_jcdb = { path = "crates/hesjc_jcdb" }
+hesjc_ref = { path = "crates/hesjc_ref" }
 hesjc_sjc = { path = "crates/hesjc_sjc" }
 hesjc_upgrade = { path = "crates/hesjc_upgrade" }
 hesjc_scan = { path = "crates/hesjc_scan" }

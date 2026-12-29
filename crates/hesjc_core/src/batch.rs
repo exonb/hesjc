@@ -7,14 +7,11 @@ use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Where the `.jcdb` of an annotation lives: next to the GTF or in `jcdb_dir`. A folder that cannot be written still serves a
-/// matching file; otherwise the file goes to `fallback` (a cache folder). None: not writable and no fallback.
-pub fn jcdb_file(gtf: &Path, only_chrom: Option<&str>, jcdb_dir: Option<&Path>, fallback: Option<&Path>, force: bool) -> Option<PathBuf> {
-    let f = jcdb::default_path(gtf, only_chrom, jcdb_dir);
-    if f.parent().is_some_and(crate::util::codec::dir_writable) {
-        return Some(f);
-    }
-    if !force && crate::util::codec::peek_fingerprint(&f, jcdb::MAGIC) == Some(jcdb::fingerprint(gtf, only_chrom).0) {
+/// Where the annotation file (`.hanno`) of a GTF lives: next to the GTF or in `jcdb_dir`. A folder that cannot be written
+/// still serves an existing file; otherwise the file goes to `fallback` (a cache folder). None: not writable and no fallback.
+pub fn jcdb_file(gtf: &Path, jcdb_dir: Option<&Path>, fallback: Option<&Path>, force: bool) -> Option<PathBuf> {
+    let f = jcdb::default_path(gtf, jcdb_dir);
+    if f.parent().is_some_and(crate::util::codec::dir_writable) || (!force && f.exists()) {
         return Some(f);
     }
     let fallback = fallback?;
@@ -22,16 +19,10 @@ pub fn jcdb_file(gtf: &Path, only_chrom: Option<&str>, jcdb_dir: Option<&Path>, 
     f.file_name().map(|n| fallback.join(n))
 }
 
-/// GTF -> JcDb, stored as `jcdb_file` says (built when missing, stale or `force`). An annotation given as a `.jcdb` (e.g. one
-/// merged from two GTFs by `hesjc jcdb --add-gtf`) is read as it is.
+/// An annotation -> JcDb. A GTF goes through its annotation file, stored as `jcdb_file` says (built when missing, stale or
+/// `force`); a `.hanno`, a genome folder or an old `.jcdb` is read as it is.
 pub fn load_jcdb(gtf: &Path, only_chrom: Option<&str>, jcdb_dir: Option<&Path>, fallback: Option<&Path>, force: bool) -> Result<JcDb> {
-    if gtf.extension().is_some_and(|e| e == "jcdb") {
-        if only_chrom.is_some() {
-            bail!("{}: a .jcdb is read whole (no only_chrom)", gtf.display());
-        }
-        return Ok(JcDb::load(gtf).with_context(|| format!("read {}", gtf.display()))?.1);
-    }
-    let cache = jcdb_file(gtf, only_chrom, jcdb_dir, fallback, force);
+    let cache = jcdb_file(gtf, jcdb_dir, fallback, force);
     jcdb::load_or_build(gtf, only_chrom, cache.as_deref(), force)
 }
 

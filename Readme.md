@@ -43,15 +43,15 @@ and Intel in one program, macOS 13 or later). The macOS program is not tested; i
 ## Quick start
 
 ```bash
-hesjc jcdb --gtf genes.gtf -o genes.jcdb          # index an annotation, once
+hesjc jcdb --gtf genes.gtf.gz                     # annotation file genes.hanno (also built on first use)
 hesjc scan --bam a.bam --bam b.bam -o sjc         # BAM -> sjc/a.sjc, sjc/b.sjc
 hesjc align --index idx --r1 c_1.fq.gz --r2 c_2.fq.gz -o sjc/c   # or reads -> sjc/c.sjc (index: `hesjc docs align`)
 
-hesjc check sjc/*.sjc --jcdb genes.jcdb -o qc.csv               # quality, one row per sample
-hesjc count sjc/*.sjc --jcdb genes.jcdb -o counts               # gene counts
-hesjc query sjc/*.sjc --genes Ttn --jcdb genes.jcdb             # depth and junctions of a gene
-hesjc sql "SELECT sample, sum(reads) FROM junctions WHERE gene = 'Ttn' GROUP BY sample" sjc/*.sjc --jcdb genes.jcdb
-hesjc export rmats sjc/*.sjc --jcdb genes.jcdb -o rmats --b1 a --b2 b   # the input of rMATS, without the BAM files
+hesjc check sjc/*.sjc --jcdb genes.hanno -o qc.csv               # quality, one row per sample
+hesjc count sjc/*.sjc --jcdb genes.hanno -o counts               # gene counts
+hesjc query sjc/*.sjc --genes Ttn --jcdb genes.hanno             # depth and junctions of a gene
+hesjc sql "SELECT sample, sum(reads) FROM junctions WHERE gene = 'Ttn' GROUP BY sample" sjc/*.sjc --jcdb genes.hanno
+hesjc export rmats sjc/*.sjc --jcdb genes.hanno -o rmats --b1 a --b2 b   # the input of rMATS, without the BAM files
 ```
 
 `hesjc` alone lists the commands by purpose, `hesjc COMMAND --help` explains the options with examples, and `hesjc docs readme`
@@ -65,17 +65,17 @@ archive. A new question about any gene, junction or region runs on all samples i
 
 ```bash
 hesjc query sjc/*.sjc --bed exons.bed -o exons
-hesjc serve sjc/*.sjc --jcdb genes.jcdb
+hesjc serve sjc/*.sjc --jcdb genes.hanno
 ```
 
 **Two groups, from quality to splicing.** Quality, differential expression, the input of the splicing program you use, and plots of
 the genes it finds.
 
 ```bash
-hesjc check sjc/*.sjc --jcdb genes.jcdb -o qc.csv
-hesjc deg sjc/*.sjc --jcdb genes.jcdb --group ctl=a,b,c --group ko=d,e,f --contrast ko_v_ctl -o deg
-hesjc export rmats sjc/*.sjc --jcdb genes.jcdb -o rmats --b1 d,e,f --b2 a,b,c      # or leafcutter, shiba, dexseq
-hesjc plot sashimi --sjc-dir sjc --groups groups.tsv --genes Ttn,Ryr2 --jcdb genes.jcdb -o plots
+hesjc check sjc/*.sjc --jcdb genes.hanno -o qc.csv
+hesjc deg sjc/*.sjc --jcdb genes.hanno --group ctl=a,b,c --group ko=d,e,f --contrast ko_v_ctl -o deg
+hesjc export rmats sjc/*.sjc --jcdb genes.hanno -o rmats --b1 d,e,f --b2 a,b,c      # or leafcutter, shiba, dexseq
+hesjc plot sashimi --sjc-dir sjc --groups groups.tsv --genes Ttn,Ryr2 --jcdb genes.hanno -o plots
 ```
 
 **Single cells, from the BAM file to splicing per cell type.** Count, cluster and name the cells, by marker genes or by a
@@ -83,24 +83,24 @@ hesjc plot sashimi --sjc-dir sjc --groups groups.tsv --genes Ttn,Ryr2 --jcdb gen
 
 ```bash
 hesjc scan cells --bam x.bam -o cells --barcodes barcodes.tsv.gz
-hesjc count cells cells/x.ssjc --jcdb genes.jcdb -o counts
+hesjc count cells cells/x.ssjc --jcdb genes.hanno -o counts
 hesjc cells cluster counts/x.h5 --types human_pbmc -o out/x --html
-hesjc plot sashimi --cells cells/x.ssjc --types out/x.cells.csv --genes PTPRC --jcdb genes.jcdb -o plots
+hesjc plot sashimi --cells cells/x.ssjc --types out/x.cells.csv --genes PTPRC --jcdb genes.hanno -o plots
 ```
 
 **Bulk tissue with changing cell composition.** Estimate the share of each cell type, to see whether a difference between groups may
 come from the cells rather than from their regulation.
 
 ```bash
-hesjc decon sjc/*.sjc --jcdb genes.jcdb --ref tissue.hdref -o cells
+hesjc decon sjc/*.sjc --jcdb genes.hanno --ref tissue.hdref -o cells
 ```
 
 **Long reads.** Count genes and transcripts, and see which exons occur together in one read.
 
 ```bash
 hesjc scan long --bam ont.bam -o long
-hesjc count long long/*.lsjc --jcdb genes.jcdb -o counts
-hesjc query long long/*.lsjc --jcdb genes.jcdb --genes Pkm -o pkm
+hesjc count long long/*.lsjc --jcdb genes.hanno -o counts
+hesjc query long long/*.lsjc --jcdb genes.hanno --genes Pkm -o pkm
 ```
 
 **A genome browser, or a program that reads only BAM or bigWig.** Write the track, or the reads of one region, when they are needed.
@@ -166,7 +166,7 @@ samtools. Deleted bases count as covered, as in `samtools depth -J`.
 | 100,000 places in one call | `hesjc query sjc/*.sjc --bed exons.bed -o out` |
 | anything else, in SQL | `hesjc sql "SELECT * FROM junctions WHERE region = 'chr1:1-9000000' AND reads >= 5" sjc/*.sjc` |
 | the tables and columns | `hesjc sql --tables` |
-| SQL over HTTP, with the files kept open | `hesjc serve sjc/*.sjc --jcdb genes.jcdb` |
+| SQL over HTTP, with the files kept open | `hesjc serve sjc/*.sjc --jcdb genes.hanno` |
 
 ```python
 import pandas as pd, urllib.parse as u
@@ -182,26 +182,26 @@ listens on the local machine unless told otherwise and has no authentication.
 
 | task | command |
 |---|---|
-| gene counts: by transcript classes (EM), or simple as featureCounts | `hesjc count sjc/*.sjc --jcdb genes.jcdb -o counts [--count simple]` |
-| differential expression, with the 3' bias of each sample taken out | `hesjc deg sjc/*.sjc --jcdb genes.jcdb --group ctl=a,b,c --group ko=d,e,f --contrast ko_v_ctl -o deg [--count simple]` |
+| gene counts: by transcript classes (EM), or simple as featureCounts | `hesjc count sjc/*.sjc --jcdb genes.hanno -o counts [--count simple]` |
+| differential expression, with the 3' bias of each sample taken out | `hesjc deg sjc/*.sjc --jcdb genes.hanno --group ctl=a,b,c --group ko=d,e,f --contrast ko_v_ctl -o deg [--count simple]` |
 | coverage as bedGraph, or the mean of BED intervals | `hesjc cov sjc/*.sjc -o cov [--bed regions.bed]` |
 | coverage as bigWig | `hesjc export bigwig sjc/*.sjc -o bw` |
-| reads and depth of every annotated intron | `hesjc count introns sjc/*.sjc --jcdb genes.jcdb -o introns` |
+| reads and depth of every annotated intron | `hesjc count introns sjc/*.sjc --jcdb genes.hanno -o introns` |
 | reads of given splicing events in other libraries | `hesjc count events --events events.csv --sjc-dir sjc --groups groups.tsv -o events` |
-| junction reads and exon depth per gene and sample | `hesjc count depth sjc/*.sjc --jcdb genes.jcdb --genes Ttn -o depth.csv` |
-| transcripts from the junction chains, as GTF | `hesjc anno assemble sjc/*.sjc --jcdb genes.jcdb -o new.gtf` |
+| junction reads and exon depth per gene and sample | `hesjc count depth sjc/*.sjc --jcdb genes.hanno --genes Ttn -o depth.csv` |
+| transcripts from the junction chains, as GTF | `hesjc anno assemble sjc/*.sjc --jcdb genes.hanno -o new.gtf` |
 
 ### Single cells and long reads
 
 | task | command |
 |---|---|
-| gene counts per cell or spot, as a 10x matrix (`.h5`) that scanpy and Seurat read | `hesjc count cells cells/x.ssjc --jcdb genes.jcdb -o counts [--exons-only] [--raw]` |
+| gene counts per cell or spot, as a 10x matrix (`.h5`) that scanpy and Seurat read | `hesjc count cells cells/x.ssjc --jcdb genes.hanno -o counts [--exons-only] [--raw]` |
 | clusters, layouts (UMAP, t-SNE, ...), cell types and an interactive page | `hesjc cells cluster counts/x.h5 -o out/x --types human_pbmc --html` |
 | the same from your own `.h5`, `.h5ad`, matrix folder or `.ssjc`, several samples at once | `hesjc cells cluster ctl=a.h5 ko=b.h5ad --group ctl=control --group ko=knockout -o out/both --html` |
 | cell types only | `hesjc cells types counts/x.h5 --types SOURCE -o out/x` |
 | differential expression per cell type | `hesjc cells deg c1=c1.h5 ... --types out/all.cells.csv --design samples.csv --ctrl control -o deg` |
-| genes and transcripts of long reads, bulk or per cell | `hesjc count long long/*.lsjc --jcdb genes.jcdb -o counts [--gtf novel.gtf]` |
-| long reads against the transcripts of a gene, and which exons occur together in one read | `hesjc query long long/*.lsjc --jcdb genes.jcdb --genes Pkm -o pkm` |
+| genes and transcripts of long reads, bulk or per cell | `hesjc count long long/*.lsjc --jcdb genes.hanno -o counts [--gtf novel.gtf]` |
+| long reads against the transcripts of a gene, and which exons occur together in one read | `hesjc query long long/*.lsjc --jcdb genes.hanno --genes Pkm -o pkm` |
 
 Cell types come from one of three sources, all given to `--types`: a built-in marker panel (`hesjc cells panel` lists them), a marker
 file of your own (`hesjc cells panel human_pbmc > my_markers.yml` to start from one), or a reference atlas (`.hdref`,
@@ -224,7 +224,7 @@ hesjc decon ref --info -o heart.hdref                                 # its cond
 # 3. use it
 hesjc cells types counts/x.h5 --types heart.hdref -o out/x            # the type of every cell
 hesjc cells cluster counts/x.h5 --types heart.hdref -o out/x --html   # with clusters and the page
-hesjc decon sjc/*.sjc --jcdb genes.jcdb --ref heart.hdref -o cells    # the composition of bulk samples
+hesjc decon sjc/*.sjc --jcdb genes.hanno --ref heart.hdref -o cells    # the composition of bulk samples
 ```
 
 `tools/pseudobulk.py` is in this repository and needs Python with `anndata`, `scipy` and `pandas`. The counts must be raw, the
@@ -236,9 +236,9 @@ good reference are in [Reference atlas and cell composition](docs/decon.md).
 
 | task | command |
 |---|---|
-| read classes, exonic / intronic share, TIN, 3' bias, sex, contamination, closest genotype (sample swaps) | `hesjc check sjc/*.sjc --jcdb genes.jcdb -o qc.csv` |
-| slope of the coverage along transcripts | `hesjc check sjc/*.sjc --jcdb genes.jcdb --position` |
-| cell composition of bulk samples | `hesjc decon sjc/*.sjc --jcdb genes.jcdb --ref tissue.hdref -o cells` |
+| read classes, exonic / intronic share, TIN, 3' bias, sex, contamination, closest genotype (sample swaps) | `hesjc check sjc/*.sjc --jcdb genes.hanno -o qc.csv` |
+| slope of the coverage along transcripts | `hesjc check sjc/*.sjc --jcdb genes.hanno --position` |
+| cell composition of bulk samples | `hesjc decon sjc/*.sjc --jcdb genes.hanno --ref tissue.hdref -o cells` |
 | a single-cell reference for it ([how to build one](#build-a-reference-atlas)) | `hesjc decon ref --cond normal=pseudobulk/normal --gtf genes.gtf -o tissue.hdref` |
 
 ### Alleles
@@ -247,7 +247,7 @@ For files scanned with `snp_fasta`:
 
 | task | command |
 |---|---|
-| variants in genes, placed on transcripts and codons | `hesjc variants sjc/*.sjc --jcdb genes.jcdb --fasta genome.fa --genes LMNA,TTN -o variants.tsv` |
+| variants in genes, placed on transcripts and codons | `hesjc variants sjc/*.sjc --jcdb genes.hanno --fasta genome.fa --genes LMNA,TTN -o variants.tsv` |
 | allele-specific splicing: the splice paths of the reads with and without the variant | `... --paths paths.tsv` |
 
 ### Plots
@@ -257,8 +257,8 @@ per group of samples or, straight from a `.ssjc`, per group of cells that you na
 files too.
 
 ```bash
-hesjc plot sashimi --sjc-dir sjc --groups groups.tsv --genes Ttn,Ryr2 --jcdb genes.jcdb -o plots
-hesjc plot sashimi --cells cells/x.ssjc --types my_cells.csv --genes PTPRC,CD44 --jcdb genes.jcdb -o plots
+hesjc plot sashimi --sjc-dir sjc --groups groups.tsv --genes Ttn,Ryr2 --jcdb genes.hanno -o plots
+hesjc plot sashimi --cells cells/x.ssjc --types my_cells.csv --genes PTPRC,CD44 --jcdb genes.hanno -o plots
 ```
 
 ### Input for other programs
@@ -302,12 +302,12 @@ A `.jcdb` is a GTF file as an index: genes, transcripts, exons, coding ranges, j
 |---|---|
 | index a GTF | `hesjc jcdb --gtf genes.gtf -o genes.jcdb` |
 | **experimental:** merge a second annotation into it, such as RefSeq into Ensembl | `hesjc jcdb --gtf ensembl.gtf --add-gtf refseq.gtf.gz -o merged.jcdb` |
-| genes, transcripts and exons by a query, 0.05 s for a gene ([columns and examples](docs/annotation.md)) | `hesjc sql "SELECT * FROM exons WHERE gene = 'Ttn'" --jcdb genes.jcdb` |
-| where the transcripts of each gene start and end | `hesjc anno loci --jcdb genes.jcdb -o loci.csv` |
+| genes, transcripts and exons by a query, 0.05 s for a gene ([columns and examples](docs/annotation.md)) | `hesjc sql "SELECT * FROM exons WHERE gene = 'Ttn'" --jcdb genes.hanno` |
+| where the transcripts of each gene start and end | `hesjc anno loci --jcdb genes.hanno -o loci.csv` |
 | the whole annotation as two tables | `hesjc anno tables genes.jcdb -o genes` |
 | what each junction does to the reading frame, and whether it triggers NMD | `hesjc anno nmd --gtf genes.gtf --fasta genome.fa -o nmd [--sjc sjc/]` |
 | poison exons and their PSI in a junction table | `hesjc anno poison --gtf genes.gtf --junctions junctions.csv.gz -o poison` |
-| exons the annotation lacks, from the samples | `hesjc novel sjc/*.sjc --jcdb genes.jcdb -o novel.csv` |
+| exons the annotation lacks, from the samples | `hesjc novel sjc/*.sjc --jcdb genes.hanno -o novel.csv` |
 
 The merge works on coordinates. A RefSeq transcript with the intron chain of an Ensembl one only marks it; the others, predicted
 models included, join the gene they share most splice sites with, or form a new gene. No Ensembl gene is changed. The result
@@ -370,7 +370,7 @@ For work on the code, `--profile quick` compiles faster, `cargo test --profile q
 | `hesjc_scan` | BAM to `.sjc`, `.ssjc` and `.lsjc`: patterns, mate merging, pairs, molecules, alleles |
 | `hesjc_lr` | splicing of long reads on `.lsjc` files: junction noise, reads to genes and transcripts, per cell too; two groups compared (library only) |
 | `hesjc_cells` | count matrices of single cells, and nothing else: clusters, layouts, cell types, differential expression, the page |
-| `hesjc_jcdb` | the annotation index |
+| `hesjc_ref` | the annotation: gene models of a he_ref `.hanno` with lookup tables, the FASTA reader |
 | `hesjc_upgrade`, `hesjc_r3` | older files; recount3 |
 | `hesjc_core` | the crates above in one place, with junction matrices, SQL, quality and the search for novel exons |
 | `hesjc_algo` | the events of `hesjc export`: definitions and counts, no statistics |

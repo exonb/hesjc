@@ -18,7 +18,7 @@ use crate::types::{AlLocal, AlRows, AlTabs, AlleleOut, BatchCounts, CellCounts, 
 use anyhow::{bail, Result};
 use he_hash::AHashMap;
 use he_par::{Group, Ordered, HIGH, ORDER};
-use hesjc_jcdb::fasta::Fasta;
+use hesjc_ref::fasta::Fasta;
 use hesjc_sjc::alleles::ref_fp;
 use hesjc_sjc::{AlleleSpec, Canon, CellSite, LKey, Link, Rec, Site, Tab, TabBuilder};
 use hesjc_bam::record::{flag, Aux, CIGAR_D, CIGAR_EQ, CIGAR_I, CIGAR_M, CIGAR_N, CIGAR_S, CIGAR_X};

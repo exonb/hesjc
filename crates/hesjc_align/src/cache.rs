@@ -68,8 +68,12 @@ pub(crate) fn fingerprint(ix: &Index, o: &RunOpts) -> Result<u64> {
     if let Some(v) = o.var {
         h = fnv(h, &std::fs::read(v)?);
     }
-    for f in [o.annot.join("genes.tsv"), o.annot.join("introns.tsv"), o.index.join("nruns.u32")] {
+    for f in [o.annot.join("genes.tsv"), o.annot.join("introns.tsv")] {
         h = fnv(h, &std::fs::read(&f).with_context(|| format!("reading {}", f.display()))?);
+    }
+    for &(s, e) in ix.nruns() {
+        h = fnv(h, &s.to_le_bytes());
+        h = fnv(h, &e.to_le_bytes());
     }
     if let Ok(t) = std::fs::read(o.annot.join("transcripts.tsv")) {
         h = fnv(h, &t);
