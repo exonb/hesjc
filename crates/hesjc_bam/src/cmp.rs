@@ -32,7 +32,7 @@ struct Hit {
 type Found = (u64, String, i32, u16, String, i64, String, String, String);
 
 /// name and mate (READ1 / READ2) of a record
-fn mate_key(name: &[u8], flag: u16) -> u64 {
+pub(crate) fn mate_key(name: &[u8], flag: u16) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for &c in name {
         h = (h ^ c as u64).wrapping_mul(0x100_0000_01b3);
@@ -171,7 +171,7 @@ impl Work for Trace {
     }
 }
 
-fn run<W: Work>(bam: &Path, w: Arc<W>) -> Result<()> {
+pub(crate) fn run<W: Work>(bam: &Path, w: Arc<W>) -> Result<()> {
     let g = he_par::global().group();
     stream_work(bam, &StreamOpts { batch_bytes: 8 << 20 }, &g, w)?;
     g.wait();

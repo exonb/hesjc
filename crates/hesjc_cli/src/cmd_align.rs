@@ -110,6 +110,10 @@ pub(crate) struct FqArgs {
     no_trim: bool,
     #[arg(long)]
     no_filter: bool,
+    /// Nanopore cDNA reads: cut the kit's primers with everything outside them and the poly(A) tail, split fused reads,
+    /// turn reads into the transcript's sense (header tag or:A:+ / - / ?). No quality filter
+    #[arg(long, conflicts_with_all = ["o2", "r2", "no_trim", "no_filter"])]
+    long: bool,
     #[arg(long)]
     threads: Option<usize>,
 }
@@ -221,6 +225,16 @@ pub(crate) struct AlignArgs {
     max_hits: usize,
     #[arg(long, default_value_t = 200000)]
     max_work: usize,
+    /// long cDNA reads (Nanopore), single: primers, barcodes and tails are cut (--no-trim: the reads as they are), fused reads split;
+    /// writes PREFIX.lsjc, as `scan long` makes from a BAM, and with --bam coord the BAM. Uses --index, --annot, --sort-mem, --mmap
+    /// and the inputs; the options of short reads do not apply
+    #[arg(long, conflicts_with_all = ["r2", "solo", "cache", "var", "pairs", "decoy"])]
+    long: bool,
+    /// --long: study and platform kept in the .lsjc
+    #[arg(long, default_value = "", requires = "long")]
+    study: String,
+    #[arg(long, default_value = "ONT", requires = "long")]
+    platform: String,
     #[arg(long)]
     threads: Option<usize>,
 }
@@ -249,6 +263,12 @@ pub(crate) fn run(cmd: AlignCmd) -> Result<()> {
         AlignCmd::Fq(a) => {
             he_par::init(a.threads, None);
             let t = std::time::Instant::now();
+            if a.long {
+                let st = hesjc_align::reads::write_fq_long(&a.reads.input()?, a.reads.max_pairs, &a.o1)?;
+                st.write(&hesjc_align::reads::stem(&a.o1))?;
+                eprintln!("[fq] {} in {:.1}s", st.line(), t.elapsed().as_secs_f64());
+                return Ok(());
+            }
             let prep = hesjc_align::reads::write_fq(&a.reads.input()?, a.reads.max_pairs, &a.o1, a.o2.as_deref(), !a.no_trim, !a.no_filter)?;
             let line = prep.report(&hesjc_align::reads::stem(&a.o1))?;
             eprintln!("[fq] {} in {:.1}s", line.unwrap_or_else(|| format!("{} pairs", prep.stats.pairs)), t.elapsed().as_secs_f64());
@@ -259,6 +279,26 @@ pub(crate) fn run(cmd: AlignCmd) -> Result<()> {
 
 fn align(a: &AlignArgs) -> Result<()> {
     he_par::init(a.threads, None);
+    if a.long {
+        anyhow::ensure!(a.bam != "unsorted", "--long: --bam none or coord");
+        let annot = a.annot.clone().unwrap_or_else(|| hesjc_align::tables_dir(&a.index));
+        return hesjc_align::long::run(&hesjc_align::long::LongOpts {
+            index: &a.index,
+            annot: &annot,
+            input: a.reads.input()?,
+            out: &a.out,
+            max_reads: a.reads.max_pairs,
+            sjc: !a.no_sjc,
+            bam: a.bam == "coord",
+            bam_level: hesjc_align::bam::level(a.bam_level),
+            sort_mem: (a.sort_mem.unwrap_or(4.0) * (1u64 << 30) as f64) as usize,
+            trim: !a.no_trim,
+            mmap: a.mmap,
+            study: &a.study,
+            platform: &a.platform,
+            cmdline: std::env::args().collect::<Vec<_>>().join(" "),
+        });
+    }
     let mut snp_index = false;
     let sjc = if a.no_sjc {
         None

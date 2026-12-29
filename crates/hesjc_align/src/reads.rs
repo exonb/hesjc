@@ -373,6 +373,44 @@ pub fn write_fq(i: &Input, max: Option<u64>, o1: &Path, o2: Option<&Path>, trim:
     Ok(prep)
 }
 
+/// FASTQ of the cDNA inserts of long reads (`ltrim`): primers, barcodes and tails cut, fused reads split, each insert in
+/// the transcript's sense where its ends tell it. No quality filter: long reads are poor all along and still map.
+/// The header's second word is `or:A:+` (the read was in sense), `-` (it was reversed) or `?` (not known, as
+/// sequenced): `minimap2 -y` keeps it as a tag. Further inserts of a read are named NAME_2, NAME_3 ...
+pub fn write_fq_long(i: &Input, max: Option<u64>, o1: &Path) -> Result<crate::ltrim::Stats> {
+    use std::io::Write;
+    ensure!(!i.paired(), "long reads are single reads");
+    let mut w = he_zip::create_with(o1, he_zip::Level::Fast)?;
+    let mut st = crate::ltrim::Stats::default();
+    for b in source(i, max)? {
+        let parts = own(&b?, |ps| {
+            let mut o = Vec::with_capacity(ps.iter().map(|p| 2 * p.1.len() + 40).sum());
+            let mut st = crate::ltrim::Stats::default();
+            for p in ps {
+                let v = crate::ltrim::inserts(&p.1, &p.3);
+                st.add(p.1.len(), &v);
+                for (k, x) in v.iter().enumerate() {
+                    o.push(b'@');
+                    o.extend_from_slice(p.0.as_bytes());
+                    if k > 0 {
+                        o.extend_from_slice(format!("_{}", k + 1).as_bytes());
+                    }
+                    for part in [b" or:A:" as &[u8], &[x.ori], b"\n", &x.seq, b"\n+\n", &x.qual, b"\n"] {
+                        o.extend_from_slice(part);
+                    }
+                }
+            }
+            (o, st)
+        });
+        for (o, s) in parts {
+            w.write_all(&o)?;
+            st.merge(&s);
+        }
+    }
+    w.finish()?;
+    Ok(st)
+}
+
 /// output prefix of the tallies of `write_fq`: `o1` without .gz / .fq / .fastq
 pub fn stem(o1: &Path) -> std::path::PathBuf {
     let s = o1.to_string_lossy();

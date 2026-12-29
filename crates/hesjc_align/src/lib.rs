@@ -20,6 +20,8 @@ pub mod pair;
 pub mod count;
 pub mod store;
 pub mod trim;
+pub mod ltrim;
+pub mod long;
 pub mod reads;
 pub mod map;
 pub mod merge;

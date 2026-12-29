@@ -118,9 +118,8 @@ impl SjcFeed {
     /// A scan of the records of an alignment against `refs` (name, length), to be fed by `push`. `genome`: the reference of the allele
     /// counts, held already (an aligner's), instead of the fasta of `opts.snp`, whose rules it follows (`Genome::of`).
     pub fn new(refs: Vec<(String, u32)>, sample: &str, opts: &ScanOpts, genome: Option<Genome>) -> Result<SjcFeed> {
-        anyhow::ensure!(!opts.long, "a fed scan takes short reads");
         anyhow::ensure!(genome.is_none() || opts.snp.is_some(), "a reference for the allele counts, but no allele options");
-        let live = begin(refs, sample, opts, Mode { pairs: opts.records_pairs(), multi: opts.records_multi(), ..Default::default() }, genome.map(Arc::new))?;
+        let live = begin(refs, sample, opts, Mode { pairs: opts.records_pairs(), long: opts.long, multi: opts.records_multi(), ..Default::default() }, genome.map(Arc::new))?;
         let feed = hesjc_bam::Feed::new(&live.group, live.ctx.clone());
         Ok(SjcFeed { live, feed })
     }

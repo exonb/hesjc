@@ -520,6 +520,21 @@ pub(crate) enum Cmd {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// two BAM files of the same long reads compared read by read: place, introns, and the better alignment under one scoring.
+    /// OUT.summary.csv: a row per class; OUT.sample.csv: reads of the classes that differ. Unsorted files are fine
+    Longcmp {
+        #[arg(long)]
+        a: PathBuf,
+        #[arg(long)]
+        b: PathBuf,
+        /// annotated introns (introns.tsv of the aligner's tables: gene, chromosome, start, end), counted in both
+        #[arg(long)]
+        introns: Option<PathBuf>,
+        #[arg(short = 'o', long = "out")]
+        out: PathBuf,
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// what every junction of the coding genes does to the reading frame: none, a premature stop that triggers nonsense-mediated decay
     /// (NMD), or another change. From the annotation and the genome, with the novel exons and junctions of --sjc: nmd_junctions.tsv,
     /// nmd_tx.tsv, nmd_summary.txt

@@ -78,6 +78,24 @@ hesjc fq --sra SRR30424934.sra --o1 r_1.fq.gz --o2 r_2.fq.gz --no-trim --no-filt
 Trimming and filtering are the code `align` runs: pairs with a mate of more than 40 % of bases below Q15, more than 5 N, or shorter
 than 15 are dropped. Read names keep their first word.
 
+## Long reads
+
+```bash
+hesjc align --long --index idx --sra run.sra -o long/a                # long/a.lsjc, a.summary.csv, a.trim.csv
+hesjc align --long --index idx --r1 a.fq.gz -o long/a --bam coord     # also the BAM
+hesjc fq --long --sra run.sra --o1 a.fq.gz                            # the inserts only, for other aligners
+```
+
+For Nanopore cDNA-PCR reads. The kit's two primers are searched in the whole read, with errors: what lies outside them (adapter, barcode) and
+the poly(A) tail are cut, a read of two molecules is split, and the read is turned into the transcript's sense. The orientation is kept in the
+tag `or` (`+` sequenced in sense, `-` turned, `?` not known); `hesjc fq --long` writes it in the header as `or:A:+`, which `minimap2 -y` keeps.
+Reads without primers stay whole. No read is dropped for its quality; inserts below 50 bases are.
+
+The `.lsjc` is that of `hesjc scan long` on the BAM. `PREFIX.summary.csv` has the mapped share, the errors by kind, and the share of
+annotated introns by orientation: the two orientations should agree.
+
+Do not give such reads to `minimap2 -uf` as they come: half of them are antisense, and their junctions are then lost.
+
 ## SRA runs
 
 Runs are read with the decoder of hetools (`he_sra`): the archive of an unaligned run with its bases, qualities and spot layout.

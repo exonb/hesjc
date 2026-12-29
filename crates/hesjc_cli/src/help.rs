@@ -138,6 +138,7 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
         e("dev allelecmp", "allelecmp", "two .sjc files of the same reads compared at heterozygous sites: reference bias, lost alt reads", "hesjc dev allelecmp --a new.sjc --b star.sjc --window 75 --truth genotypes.tsv -o cmp"),
         e("dev bamcmp", "bamcmp", "two BAM files of the same reads compared mate by mate at positions", "hesjc dev bamcmp --sites sites.csv --a new.bam --b star.bam -o cmp"),
         e("dev matediff", "matediff", "two BAM files of the same reads: the mapped mates only one of them has, by class", "hesjc dev matediff --a new.bam --b star.bam -o diff"),
+        e("dev longcmp", "longcmp", "two BAM files of the same long reads compared read by read: place, introns, the better alignment", "hesjc dev longcmp --a new.bam --b minimap2.bam --introns idx/introns.tsv -o cmp"),
         e("dev gridcheck", "gridcheck", "do splice reads cross the exon boundaries of the annotation", "hesjc dev gridcheck sjc/*.sjc --jcdb genes.jcdb -o check"),
         e("dev gridfill", "gridfill", "cut points the annotation lacks", "hesjc dev gridfill sjc/*.sjc --jcdb genes.jcdb --fasta genome.fa -o fill"),
         e("dev regions", "regions", "genes cut at their constitutive exons", "hesjc dev regions sjc/*.sjc --jcdb genes.jcdb -o regions.hbc"),

@@ -115,6 +115,10 @@ fn main() -> Result<()> {
                 .collect::<Result<Vec<_>>>()?;
             hesjc_bam::cmp::bamcmp(&v, &a, &b, &out)?
         }
+        Cmd::Longcmp { a, b, introns, out, threads } => {
+            he_par::init(threads, None);
+            hesjc_bam::longcmp::longcmp(&a, &b, introns.as_deref(), &out)?
+        }
         Cmd::Matediff { a, b, out, threads } => {
             he_par::init(threads, None);
             hesjc_bam::cmp::matediff(&a, &b, &out)?
