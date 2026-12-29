@@ -47,6 +47,8 @@ pub struct JcIndex {
     pub chrom_ids: AHashMap<String, u32>,
     /// chromosome id of every gene
     pub gene_cid: Vec<u32>,
+    /// span of every gene (`Gene::span`)
+    pub gene_span: Vec<(i64, i64)>,
     /// global id of the first transcript of every gene, plus the total at the end
     pub tx_first: Vec<u32>,
     pub genes: BucketIndex,
@@ -94,6 +96,7 @@ impl JcDb {
             ix.gene_cid.push(cid);
             ix.tx_first.push(ix.tx_first.last().copied().unwrap_or(0) + g.txs.len() as u32);
             let (s, e) = g.span();
+            ix.gene_span.push((s, e));
             ix.genes.insert(&g.chrom, s, e, gi as u32);
             let m = smask(g.strand);
             for &(js, je) in &g.introns() {
@@ -121,6 +124,10 @@ impl JcDb {
         let g = self.ix.tx_first.partition_point(|&x| x <= t) - 1;
         (g as u32, t - self.ix.tx_first[g])
     }
+    /// [`Gene::span`] of gene `g`, kept by the index.
+    pub fn gene_span(&self, g: u32) -> (i64, i64) {
+        self.ix.gene_span[g as usize]
+    }
     pub fn gene_cid(&self, g: u32) -> u32 {
         self.ix.gene_cid[g as usize]
     }
@@ -139,7 +146,7 @@ impl JcDb {
         let b1 = (e.max(s + 1) - 1) >> hesjc_util::util::index::BUCKET_SHIFT;
         while b <= b1 {
             for &g in self.ix.genes.query(cid, b << hesjc_util::util::index::BUCKET_SHIFT) {
-                let (gs, ge) = self.genes[g as usize].span();
+                let (gs, ge) = self.ix.gene_span[g as usize];
                 if gs < e && s < ge {
                     out.push(g);
                 }
@@ -159,7 +166,7 @@ impl JcDb {
             .copied()
             .filter(|&g| {
                 let gg = &self.genes[g as usize];
-                let (gs, ge) = gg.span();
+                let (gs, ge) = self.ix.gene_span[g as usize];
                 gs <= s && e <= ge && strand.map_or(true, |st| st == gg.strand)
             })
             .collect()
