@@ -11,8 +11,8 @@ use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, sync_channel};
 
-/// (name, seq 1, seq 2, qual 1, qual 2); single-end: mate 2 empty
-pub type Pair = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
+/// (name, seq 1, seq 2, qual 1, qual 2, tags its records end with); single-end: mate 2 empty; tags: `solo::Solo::take`, else empty
+pub type Pair = (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// pairs per batch
 pub const BATCH: usize = 200_000;
@@ -122,7 +122,7 @@ pub fn source(i: &Input, max: Option<u64>) -> Result<Receiver<Result<Vec<Pair>>>
                     };
                     let c1 = c1?;
                     Ok(Some(match &b {
-                        None => c1.into_iter().map(|x| (x.0, x.1, vec![], x.2, vec![])).collect(),
+                        None => c1.into_iter().map(|x| (x.0, x.1, vec![], x.2, vec![], vec![])).collect(),
                         Some(b) => {
                             let c2 = b.recv().map_err(|_| anyhow::anyhow!("R1/R2 record counts differ"))??;
                             ensure!(c1.len() == c2.len(), "R1/R2 record counts differ");
@@ -130,7 +130,7 @@ pub fn source(i: &Input, max: Option<u64>) -> Result<Receiver<Result<Vec<Pair>>>
                                 .zip(c2)
                                 .map(|(x, y)| {
                                     ensure!(x.0 == y.0, "mate names differ: {} {}", x.0, y.0);
-                                    Ok((x.0, x.1, y.1, x.2, y.2))
+                                    Ok((x.0, x.1, y.1, x.2, y.2, vec![]))
                                 })
                                 .collect::<Result<_>>()?
                         }
@@ -168,8 +168,8 @@ pub fn source(i: &Input, max: Option<u64>) -> Result<Receiver<Result<Vec<Pair>>>
                             let mut v: Vec<Pair> = m1
                                 .into_iter()
                                 .map(|x| match m2.next() {
-                                    Some(y) => (x.0, x.1, y.1, x.2, y.2),
-                                    None => (x.0, x.1, vec![], x.2, vec![]),
+                                    Some(y) => (x.0, x.1, y.1, x.2, y.2, vec![]),
+                                    None => (x.0, x.1, vec![], x.2, vec![], vec![]),
                                 })
                                 .collect();
                             v.truncate(left.min(v.len() as u64) as usize);
@@ -247,6 +247,16 @@ impl Done {
         }
         k
     }
+}
+
+/// The pairs of a single-cell library made single-end reads with their barcodes (`solo::Solo::take`), on the front's threads.
+pub fn take_solo(s: &crate::solo::Solo, pairs: &mut [Pair]) {
+    let per = pairs.len().div_ceil(THREADS).max(1);
+    std::thread::scope(|ts| {
+        for c in pairs.chunks_mut(per) {
+            ts.spawn(move || c.iter_mut().for_each(|p| s.take(p)));
+        }
+    });
 }
 
 impl Prep {

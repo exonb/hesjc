@@ -13,6 +13,7 @@ pub mod classify;
 pub mod genome;
 pub mod loci;
 pub mod search;
+pub mod solo;
 pub mod sorter;
 pub mod bam;
 pub mod pair;

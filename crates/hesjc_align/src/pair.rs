@@ -449,6 +449,8 @@ struct W<'a, 'b> {
     name: &'a str,
     out: &'b mut Vec<u8>,
     keys: &'b mut Vec<(u64, u32)>,
+    /// every record ends with these tags (`solo`)
+    end: &'a [u8],
 }
 
 impl W<'_, '_> {
@@ -462,6 +464,13 @@ impl W<'_, '_> {
         let next = if self.paired { next } else { (-1, -1) };
         let key = ((at.0 as u32 as u64) << 32) | (at.1 + 1) as u32 as u64;
         self.keys.push((key, self.out.len() as u32));
+        let with;
+        let tags = if self.end.is_empty() {
+            tags
+        } else {
+            with = [tags, self.end].concat();
+            &with[..]
+        };
         bam::put(
             self.out,
             &Rec {
@@ -600,7 +609,7 @@ pub fn records(c: &Ctx, name: &str, m1: &MateIn, m2: &MateIn, out: &mut Vec<u8>,
         }
     }
     sum.viol = a1.iter().chain(&a2).filter(|a| a.bad).count() as u32;
-    let mut w = W { c, paired: true, name, out, keys };
+    let mut w = W { c, paired: true, name, out, keys, end: &[] };
     // pairs that need clipped inner ends get their own clipped alignments
     for p in pairs.iter_mut() {
         if p.2 > 0 {
@@ -724,12 +733,13 @@ pub fn records(c: &Ctx, name: &str, m1: &MateIn, m2: &MateIn, out: &mut Vec<u8>,
     sum
 }
 
-/// All records of one single-end read (see module doc); the reported loci are returned for counting.
-pub fn records_se(c: &Ctx, name: &str, m: &MateIn, out: &mut Vec<u8>, keys: &mut Vec<(u64, u32)>) -> PairSum {
+/// All records of one single-end read (see module doc); the reported loci are returned for counting. `cell`: of a single-cell
+/// library, with the tags the records end with (its gene is put there) and the molecules of the chunk.
+#[allow(clippy::type_complexity)]
+pub fn records_se(c: &Ctx, name: &str, m: &MateIn, out: &mut Vec<u8>, keys: &mut Vec<(u64, u32)>, cell: Option<(&crate::solo::Solo, &[u8], &mut crate::solo::Mols)>) -> PairSum {
     let mut sum = PairSum::default();
     let a: Vec<Aln> = m.m.expl.iter().map(|e| aln_of(c, e, m, false, m.m.loose)).collect();
     sum.viol = a.iter().filter(|x| x.bad).count() as u32;
-    let mut w = W { c, paired: false, name, out, keys };
     let v = a
         .iter()
         .enumerate()
@@ -745,7 +755,22 @@ pub fn records_se(c: &Ctx, name: &str, m: &MateIn, out: &mut Vec<u8>, keys: &mut
             x: i,
         })
         .collect();
-    let Some(sel) = select(v, c.max_multi) else {
+    let mut sel = select(v, c.max_multi);
+    let mut end = vec![];
+    // a cell's read on one gene only is unique whatever its places (MAPQ 255, as Cell Ranger): its primary is the one there
+    let mut on_gene = false;
+    if let Some((solo, tags, mols)) = cell {
+        end = tags.to_vec();
+        if let Some(s) = &mut sel
+            && let Some((i, g)) = crate::solo::gene(c.an, s.iter().map(|x| (&a[x.x].blocks[..], a[x.x].rc)))
+        {
+            solo.on_gene(&mut end, g, mols);
+            s[..=i].rotate_right(1);
+            on_gene = true;
+        }
+    }
+    let mut w = W { c, paired: false, name, out, keys, end: &end };
+    let Some(sel) = sel else {
         w.unmapped(m, true, (-1, -1), 0, b'3');
         return sum;
     };
@@ -759,7 +784,8 @@ pub fn records_se(c: &Ctx, name: &str, m: &MateIn, out: &mut Vec<u8>, keys: &mut
         let at = w.pos(x.start);
         let t = w.tags(m, x, nh, k + 1, cd.score, b'U');
         let f = if k > 0 { 0x100 } else { 0 } | if x.rc { 0x10 } else { 0 };
-        w.rec(m, true, f, at, &cigar(x), mapq(nh), (-1, -1), 0, x.rc, &t);
+        let mq = if on_gene && k == 0 { 255 } else { mapq(nh) };
+        w.rec(m, true, f, at, &cigar(x), mq, (-1, -1), 0, x.rc, &t);
         sum.hits.push(Hit { m1: Some(x.blocks.clone()), m2: None, r1_minus: x.rc });
     }
     sum

@@ -244,3 +244,17 @@ Output order depends only on the input: BTreeMap, complete sort keys, smallest g
 | `merge.rs` | Multi-sample microexon table merge |
 
 Dependencies: besides anyhow / clap / mimalloc only hetools: thread pool he_par (`-t` sets thread count), hash tables and MD5 he_hash, gzip / BGZF he_zip, file mapping he_block::map, metadata he_yml (indexes write `meta.yml`; `meta.json` of old indexes is still readable).
+
+## 9. Single-cell libraries (`--solo`, solo.rs)
+
+10x 3' only (10xv3, 10xv2). Read 1 (barcode, UMI) becomes a block of tags of fixed length at the end of the read's record; read 2, without the
+template switch oligo and the poly(A) tail, is mapped as a single-end read. When the sorted records leave the sort all barcodes have been counted, so
+barcodes and UMIs are corrected there (`solo.rs`: `settle`, `resolve`) and the records go on to the scan (`.ssjc`) and, with `--bam coord`, to the BAM.
+
+- Rules as STARsolo's `1MM_multi_Nbase_pseudocounts`, `1MM_CR`, `MultiGeneUMI_CR`.
+- A read with several places counts when only one gene lies under them (MAPQ 255, that place its primary): mitochondrial genes have nuclear copies.
+- No read is dropped by the fastp filters; the result memo is capped at 12 GB by default.
+- Checked on one 10x v3 nuclei sample against STARsolo (GeneFull, same annotation): UMIs per nucleus r = 0.99996, ratio 1.04. Genes differ more: on
+  overlapping genes `count cells` takes the one with an exon under the molecule, where STARsolo counts none; and reads of poly(A) alone, which STARsolo
+  places on genomic A runs, are gone with the tail.
+- Not checked yet: the BAM output, 10xv2.

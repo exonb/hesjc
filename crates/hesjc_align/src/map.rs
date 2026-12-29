@@ -32,6 +32,8 @@ pub struct RunOpts<'a> {
     pub max_pairs: Option<u64>,
     /// per-read table: all | novel (mates with novel structure) | none
     pub reads: &'a str,
+    /// a single-cell library: read 1 is barcode and UMI, read 2 is mapped; the alignments make a `.ssjc`
+    pub solo: Option<crate::solo::Solo>,
     /// cross-sample result cache file
     pub cache: Option<&'a Path>,
     /// unsorted | coord | none
@@ -69,6 +71,13 @@ pub struct RunOpts<'a> {
     /// bytes of seed-window hit lists kept for reuse (repeat families); 0: off
     pub win_memo: usize,
     pub cfg: Cfg,
+}
+
+impl RunOpts<'_> {
+    /// both mates of a pair are mapped
+    fn paired(&self) -> bool {
+        self.input.paired() && self.solo.is_none()
+    }
 }
 
 /// Result of one distinct sequence, kept for the whole run (compact: tens of millions of them).
@@ -118,7 +127,7 @@ struct Paired {
 struct Job {
     id: u64,
     /// (name, seq1, seq2, qual1, qual2)
-    pairs: Vec<(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    pairs: Vec<crate::reads::Pair>,
     /// sample-wide dense id of each mate's sequence (single-end: mate 2 = mate 1); a batch's new ids are given
     /// dictionary shard by shard, first-seen order inside a shard
     ids: Vec<[u32; 2]>,
@@ -147,6 +156,7 @@ struct EmitChunk<'a> {
     keys: Vec<(u64, u32)>,
     q: crate::count::QAgg,
     viol: u64,
+    mols: crate::solo::Mols,
 }
 
 #[derive(Default)]
@@ -265,7 +275,7 @@ struct Emitted {
 /// pairs pairing, BAM records, label and gene tallies and the genome check. `base`: pairs before it.
 fn emit_task(e: &Emit, job: Job, memo: Memo, base: u64, write_bam: bool) -> Emitted {
     let (o, an) = (e.o, e.an);
-    let se = !o.input.paired();
+    let se = !o.paired();
     let nm = if se { 1 } else { 2 };
     let (blob, chunks, counts, pair_counts) = {
         let blob: String = job
@@ -306,7 +316,7 @@ fn emit_task(e: &Emit, job: Job, memo: Memo, base: u64, write_bam: bool) -> Emit
                     let d1 = dec_result(&o1.enc);
                     let x1 = crate::pair::MateIn { seq: &p.1, qual: &p.3, m: &d1, label: &o1.label, sh: o1.sh.as_deref().unwrap_or(".") };
                     let sum = if se {
-                        crate::pair::records_se(&pc, &p.0, &x1, &mut ch.buf, &mut ch.keys)
+                        crate::pair::records_se(&pc, &p.0, &x1, &mut ch.buf, &mut ch.keys, o.solo.as_ref().map(|s| (s, &p.5[..], &mut ch.mols)))
                     } else {
                         let d2 = dec_result(&o2.enc);
                         let x2 = crate::pair::MateIn { seq: &p.2, qual: &p.4, m: &d2, label: &o2.label, sh: o2.sh.as_deref().unwrap_or(".") };
@@ -316,6 +326,9 @@ fn emit_task(e: &Emit, job: Job, memo: Memo, base: u64, write_bam: bool) -> Emit
                     if e.count {
                         ch.q.add(crate::count::classify(an, &sum, o.count_same));
                     }
+                }
+                if let Some(s) = &o.solo {
+                    s.add(std::mem::take(&mut ch.mols));
                 }
                 if !write_bam {
                     ch.buf = vec![];
@@ -348,7 +361,7 @@ fn emit_task(e: &Emit, job: Job, memo: Memo, base: u64, write_bam: bool) -> Emit
 /// BAM records to the sorter or writer, and the run's tallies.
 fn emit_sink(e: &Emit, c: &mut Collected, x: Emitted, wtx: &std::sync::mpsc::SyncSender<String>, sink: &mut BamSink) -> Result<()> {
     let (o, an) = (e.o, e.an);
-    let se = !o.input.paired();
+    let se = !o.paired();
     let nm = if se { 1 } else { 2 };
     let Emitted { job, memo, blob, chunks, counts, pair_counts } = x;
     if !blob.is_empty() {
@@ -673,6 +686,9 @@ pub fn run(o: &RunOpts) -> Result<()> {
                 let mut pairs = b?;
                 st.pair_in.fetch_add(w.elapsed().as_nanos() as u64, RLX);
                 let tt = std::time::Instant::now();
+                if let Some(s) = &o.solo {
+                    crate::reads::take_solo(s, &mut pairs);
+                }
                 let keys = prep.batch(&mut pairs).passed(&mut pairs);
                 st.p_trim.fetch_add(tt.elapsed().as_nanos() as u64, RLX);
                 if pair_tx.send(Paired { pairs, keys }).is_err() {
@@ -706,7 +722,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
                 // one dictionary pass over the mates: a sequence seen before (in any pair) reuses its id,
                 // a new one gets the next id and is mapped (once per sample, or memo period)
                 let first = dict.len() as u32;
-                let single = !o.input.paired();
+                let single = !o.paired();
                 let keys: Vec<Option<&[u8]>> = (0..pairs.len()).flat_map(|i| [Some(keys.get(2 * i)), (!single).then(|| keys.get(2 * i + 1))]).collect();
                 let b = dict.intern(&keys);
                 let looked = keys.iter().filter(|k| k.is_some()).count() as u64;
@@ -752,7 +768,14 @@ pub fn run(o: &RunOpts) -> Result<()> {
     };
     if let Some(s) = sorter {
         let (level, mut coord) = (o.bam_level, bf.as_mut().filter(|_| o.bam == "coord"));
+        if let Some(x) = &o.solo {
+            x.settle();
+        }
         s.finish(&mut |raw| {
+            let raw = match &o.solo {
+                Some(x) => x.resolve(raw),
+                None => raw,
+            };
             if let Some(f) = coord.as_mut() {
                 f.write_all(&crate::bam::compress(&raw, level))?;
             }
@@ -774,15 +797,18 @@ pub fn run(o: &RunOpts) -> Result<()> {
     if let Some(fd) = feed {
         let t = std::time::Instant::now();
         let s = fd.finish(input_fp(&ix, o)?, align_meta(o, c.idx, trim.as_deref()))?;
-        let p = o.out.with_extension("sjc");
+        let p = o.out.with_extension(if o.solo.is_some() { "ssjc" } else { "sjc" });
         s.write_safe(&p)?;
         eprintln!("[align] {} in {:.1}s after the sort", p.display(), t.elapsed().as_secs_f64());
+    }
+    if let Some(x) = &o.solo {
+        eprintln!("[align] cells: {}", x.report(o.out)?);
     }
     write_me(&ix, an, c.agg, o)?;
     st.report();
     let (wn, wb) = r.wmemo.size();
     eprintln!("[align] window memo: {wn} 32-mers, {:.1} MB", wb as f64 / 1e6);
-    eprintln!("[align] done {} {} in {:.1}s", c.idx, if o.input.paired() { "pairs" } else { "reads" }, t1.elapsed().as_secs_f64());
+    eprintln!("[align] done {} {} in {:.1}s", c.idx, if o.paired() { "pairs" } else { "reads" }, t1.elapsed().as_secs_f64());
     ensure!(
         c.viol == 0,
         "self-check: {} alignments disagree with the genome beyond their explanation (outputs written; this is a bug)",
@@ -823,7 +849,7 @@ fn align_meta(o: &RunOpts, n: u64, trim: Option<&str>) -> String {
     m.insert(s("program"), s(concat!("hesjc align ", env!("CARGO_PKG_VERSION"))));
     m.insert(s("input"), Value::Sequence(o.input.files().iter().map(|p| s(&name(p))).collect()));
     m.insert(s("index"), s(&name(o.index)));
-    m.insert(s(if o.input.paired() { "pairs" } else { "reads" }), Value::Number(n.into()));
+    m.insert(s(if o.paired() { "pairs" } else { "reads" }), Value::Number(n.into()));
     if let Some(t) = trim {
         m.insert(s("trim"), s(t));
     }
@@ -885,7 +911,7 @@ fn write_summary(c: &Collected, t1: std::time::Instant, o: &RunOpts) -> Result<(
     writeln!(
         s,
         "# pairs={idx} layout={} seconds={:.1} distinct_sequences={} memo_hits={} memo_resets={} cache_hits={} cache_new={} check_violations={}",
-        if o.input.paired() { "PE" } else { "SE" },
+        if o.paired() { "PE" } else { "SE" },
         t1.elapsed().as_secs_f64(),
         c.memo_len,
         c.memo_hits,

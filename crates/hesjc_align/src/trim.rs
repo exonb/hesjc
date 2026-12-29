@@ -142,13 +142,18 @@ pub fn insert_len(r1: &[u8], r2: &[u8]) -> Option<usize> {
     (l < n).then_some(l)
 }
 
-/// Bases kept after a poly(G) tail (fastp's trimPolyG): walking back from the end, one non-G allowed per 8
-/// bases; a run of POLYG_MIN or more is cut at its first G.
+/// Bases kept after a poly(G) tail (fastp's trimPolyG)
 pub fn polyg_keep(s: &[u8]) -> usize {
+    poly_keep(s, b'G')
+}
+
+/// Bases kept after a tail of one base: walking back from the end, one other base allowed per 8 bases; a run of POLYG_MIN or more is
+/// cut at its first `base`.
+pub fn poly_keep(s: &[u8], base: u8) -> usize {
     let n = s.len();
     let (mut mm, mut first, mut i) = (0, n, 0);
     while i < n {
-        if s[n - 1 - i] == b'G' {
+        if s[n - 1 - i] == base {
             first = n - 1 - i;
         } else {
             mm += 1;

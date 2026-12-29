@@ -127,6 +127,14 @@ pub(crate) struct AlignArgs {
     /// output prefix; the sample is its file name
     #[arg(short, long)]
     out: PathBuf,
+    /// a 10x 3' single-cell library: read 1 is barcode and UMI, read 2 the cDNA (mapped as a single read); 10xv3 (also v3.1) or 10xv2.
+    /// Writes PREFIX.ssjc (barcodes and UMIs corrected as STARsolo does) instead of the .sjc, and PREFIX.solo.csv; with --bam coord
+    /// the records carry CR CY UR UY CB UB
+    #[arg(long, requires = "whitelist", value_name = "CHEMISTRY")]
+    solo: Option<String>,
+    /// the barcodes of the chemistry, one a line (.gz too)
+    #[arg(long, requires = "solo")]
+    whitelist: Option<PathBuf>,
     /// no .sjc
     #[arg(long)]
     no_sjc: bool,
@@ -263,7 +271,12 @@ fn align(a: &AlignArgs) -> Result<()> {
             }
         }
         s.scan.pairs = a.pairs;
-        if a.no_snp {
+        if a.solo.is_some() {
+            // the alleles of every cell only when asked for (--set snp_fasta=)
+            s.scan.bc = Some(Default::default());
+            s.scan.pairs = false;
+        }
+        if a.no_snp || a.solo.is_some() && s.scan.snp.is_none() {
             s.scan.snp = None;
         } else if s.scan.snp.is_none() {
             // the genome of the index; the fasta it was built from only names the table
@@ -274,6 +287,14 @@ fn align(a: &AlignArgs) -> Result<()> {
         Some(s.scan)
     };
     anyhow::ensure!(sjc.is_some() || a.bam != "none", "--no-sjc with --bam none writes no alignments");
+    let solo = match (&a.solo, &a.whitelist) {
+        (Some(c), Some(w)) => {
+            anyhow::ensure!(a.bam != "unsorted", "--solo: barcodes are settled as the records leave the sort (--bam coord)");
+            anyhow::ensure!(a.reads.input()?.paired(), "--solo: read 1 (barcode, UMI) and read 2 (cDNA)");
+            Some(hesjc_align::solo::Solo::new(c, w, a.bam == "coord")?)
+        }
+        _ => None,
+    };
     let annot = a.annot.clone().unwrap_or_else(|| hesjc_align::tables_dir(&a.index));
     let gib = |x: f64| (x * (1u64 << 30) as f64) as usize;
     hesjc_align::map::run(&hesjc_align::map::RunOpts {
@@ -295,11 +316,14 @@ fn align(a: &AlignArgs) -> Result<()> {
         tags: &a.tags,
         unpaired: a.unpaired,
         trim: !a.no_trim,
-        filter: !a.no_filter,
+        // the single-cell pipelines drop no read
+        filter: !a.no_filter && a.solo.is_none(),
         count_same: a.count_multi_same_gene,
         low_mem: a.low_mem,
         mmap: a.mmap,
-        memo_mem: a.memo_mem.or(a.low_mem.then_some(2.0)).map(gib),
+        // hundreds of millions of reads
+        memo_mem: a.memo_mem.or(a.low_mem.then_some(2.0)).or(a.solo.is_some().then_some(12.0)).map(gib),
+        solo,
         win_memo: gib(a.win_memo.unwrap_or(if a.low_mem { 0.25 } else { 0.5 })),
         cfg: hesjc_align::map::Cfg {
             max_me: a.max_me,
