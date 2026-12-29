@@ -17,6 +17,7 @@ pub static KEYS: &[Group] = &[
             k!("scan_concurrency", "0", "samples scanned at once (0 = as many as the memory holds)"),
             k!("mate_merge", "true", "merge overlapping clean mate pairs into fragments"),
             k!("pairs", "false", "also record the pair section: every clean mate pair on one reference that is not merged, once (pair-level counts as DEXSeq's counter; a file 10 - 50 % larger, the more the shorter the reads; `hesjc scan pairs` adds it later)"),
+            k!("multi", "false", "also record the multi-set table: every distinct set of places of the multi-mapped reads with its read count, so the gene EM splits each read over its own places instead of counting it at its primary (bulk short reads; a file about a third larger)"),
             k!("compress", "true", "entropy-coded columns in the .sjc blocks where they are smaller (a smaller file, a little slower to write; false = the plain column forms; the same format, read alike)"),
             k!("sjc_only", "false", "no BAM files: every sample is read from its stored .sjc (the cache or sjc_dir must be given)"),
             k!("snp_fasta", "", "count the alleles against this reference fasta (with its .fai; the one of the alignments): the .sjc keeps the A/C/G/T counts of every position with non-reference bases (empty = off)"),
@@ -119,6 +120,7 @@ impl Settings {
             "scan_concurrency" => self.scan_conc = pi(v)?.max(0) as usize,
             "mate_merge" => self.scan.mate_merge = pb(v)?,
             "pairs" => self.scan.pairs = pb(v)?,
+            "multi" => self.scan.multi = pb(v)?,
             "sjc_only" => self.sjc_only = pb(v)?,
             "compress" => {
                 self.compress = pb(v)?;

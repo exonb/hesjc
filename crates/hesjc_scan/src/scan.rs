@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use crate::{pair::*, record::*, tables::*};
 
-pub const SCAN_VERSION: u64 = 5;
+pub const SCAN_VERSION: u64 = 4;
 
 impl Default for BcOpts {
     fn default() -> Self {
@@ -28,7 +28,7 @@ impl Default for BcOpts {
 
 impl Default for ScanOpts {
     fn default() -> Self {
-        ScanOpts { mate_merge: true, pairs: false, long: false, batch_bytes: 8 << 20, bc: None, bc_list: None, snp: None }
+        ScanOpts { mate_merge: true, pairs: false, multi: false, long: false, batch_bytes: 8 << 20, bc: None, bc_list: None, snp: None }
     }
 }
 
@@ -47,6 +47,7 @@ impl ScanOpts {
     pub fn fp_tables(&self) -> Fp {
         let f = Fp::new("scan").u64(SCAN_VERSION).u64(self.mate_merge as u64);
         let f = if self.long { f.str("long") } else { f };
+        let f = if self.records_multi() { f.str("multi") } else { f };
         match &self.bc {
             None => f,
             Some(b) => {
@@ -66,6 +67,10 @@ impl ScanOpts {
     /// the scan records the pair section (pairs are resolved only with mate merging)
     pub fn records_pairs(&self) -> bool {
         self.pairs && self.mate_merge
+    }
+    /// The multi-set table is asked for and the scan is of bulk short reads.
+    pub fn records_multi(&self) -> bool {
+        self.multi && !self.long && self.bc.is_none()
     }
 }
 
@@ -87,7 +92,7 @@ fn bam_meta(path: &Path, text: &str) -> String {
 
 /// Stage function: scan one BAM into an in-memory `Sjc`.
 pub fn bam__sjc(path: &Path, sample: &str, opts: &ScanOpts) -> Result<Sjc> {
-    scan(path, sample, opts, Mode { pairs: opts.records_pairs(), long: opts.long, multi: !opts.long && opts.bc.is_none(), ..Default::default() })
+    scan(path, sample, opts, Mode { pairs: opts.records_pairs(), long: opts.long, multi: opts.records_multi(), ..Default::default() })
 }
 
 /// The pair section of a BAM alone (`fpair` / `fpair_ex` of `Sjc`; its other tables empty, no allele counts): what a scan with
@@ -115,7 +120,7 @@ impl SjcFeed {
     pub fn new(refs: Vec<(String, u32)>, sample: &str, opts: &ScanOpts, genome: Option<Genome>) -> Result<SjcFeed> {
         anyhow::ensure!(opts.bc.is_none() && !opts.long, "a fed scan takes bulk short reads");
         anyhow::ensure!(genome.is_none() || opts.snp.is_some(), "a reference for the allele counts, but no allele options");
-        let live = begin(refs, sample, opts, Mode { pairs: opts.records_pairs(), multi: true, ..Default::default() }, genome.map(Arc::new))?;
+        let live = begin(refs, sample, opts, Mode { pairs: opts.records_pairs(), multi: opts.records_multi(), ..Default::default() }, genome.map(Arc::new))?;
         let feed = hesjc_bam::Feed::new(&live.group, live.ctx.clone());
         Ok(SjcFeed { live, feed })
     }

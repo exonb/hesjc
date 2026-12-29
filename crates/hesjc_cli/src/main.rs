@@ -25,10 +25,18 @@ use hesjc_core::proj::{self, Inputs};
 use hesjc_core::settings::Settings;
 use std::path::{Path, PathBuf};
 
+mod alloc;
+
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: alloc::Mi = alloc::Mi;
 
 pub(crate) const VERSION: &str = env!("HESJC_VERSION");
+
+/// `--version`: the build and the .sjc format it writes (`-V`: the build only)
+pub(crate) fn long_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| format!("{VERSION}\nsjc format {}", hesjc_core::indexer::sjc::VERSION))
+}
 
 pub(crate) fn stem(p: &Path) -> String {
     p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "sample".into())

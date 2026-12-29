@@ -14,12 +14,16 @@ pub(crate) fn mask(k: usize) -> u64 {
     if k >= 32 { !0 } else { (1u64 << (2 * k)) - 1 }
 }
 
+const LBIN: u32 = 16;
+
 /// Genome with match barriers (N runs, contig starts).
 pub struct Ref<'a> {
     pub ix: &'a Index,
     pub(crate) nruns: Vec<(u32, u32)>,
     pub(crate) cstarts: Vec<u32>,
     pub(crate) len: u32,
+    /// (last barrier at or below, first above) of every position of a 64 kb bin; (1, 0): the bin holds a barrier
+    lims: Vec<(u32, u32)>,
     /// sample variants accepted as matches: position -> bit mask of accepted read bases
     pub var: he_hash::AHashMap<u32, u8>,
     /// hit lists of costly seed windows (off until the run sets a budget)
@@ -32,7 +36,16 @@ impl<'a> Ref<'a> {
         let v: Vec<u32> = raw.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
         let nruns = v.chunks(2).map(|c| (c[0], c[1])).collect();
         let cstarts = ix.meta.contigs.iter().map(|c| c.start as u32).collect();
-        Ok(Ref { ix, nruns, cstarts, len: ix.meta.genome_len as u32, var: Default::default(), wmemo: crate::wmemo::WinMemo::new(0) })
+        let mut r = Ref { ix, nruns, cstarts, len: ix.meta.genome_len as u32, lims: vec![], var: Default::default(), wmemo: crate::wmemo::WinMemo::new(0) };
+        // the last, partial bin is left to the search
+        r.lims = (0..r.len >> LBIN)
+            .map(|b| {
+                let (a, z) = (b << LBIN, (b + 1) << LBIN);
+                let hi = r.fwd_search(a);
+                if hi >= z { (r.bwd_search(a + 1), hi) } else { (1, 0) }
+            })
+            .collect();
+        Ok(r)
     }
     /// The reference of the `.sjc` allele counts, from the index (no fasta read again): a byte per base (0..3, 4 inside N runs), a
     /// sequence per contig, named and fingerprinted as the fasta the index was built from.
@@ -89,7 +102,14 @@ impl<'a> Ref<'a> {
         self.ix.base(g as usize) as u8
     }
     /// first position >= g that may not be matched
+    #[inline]
     pub(crate) fn fwd_limit(&self, g: u32) -> u32 {
+        match self.lims.get((g >> LBIN) as usize) {
+            Some(&(lo, hi)) if lo <= hi => hi,
+            _ => self.fwd_search(g),
+        }
+    }
+    fn fwd_search(&self, g: u32) -> u32 {
         let i = self.nruns.partition_point(|r| r.1 <= g);
         if i < self.nruns.len() && self.nruns[i].0 <= g {
             return g;
@@ -100,10 +120,17 @@ impl<'a> Ref<'a> {
         ns.min(ce)
     }
     /// lowest position that may be matched going left from g (exclusive end g)
+    #[inline]
     pub(crate) fn bwd_limit(&self, g: u32) -> u32 {
         if g == 0 {
             return 0;
         }
+        match self.lims.get(((g - 1) >> LBIN) as usize) {
+            Some(&(lo, hi)) if lo <= hi => lo,
+            _ => self.bwd_search(g),
+        }
+    }
+    fn bwd_search(&self, g: u32) -> u32 {
         let c = self.cstarts.partition_point(|&s| s < g);
         let cs = self.cstarts[c - 1];
         let i = self.nruns.partition_point(|r| r.1 < g);

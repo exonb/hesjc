@@ -55,7 +55,7 @@ pub(crate) fn resolve(mut v: Vec<OsString>) -> Result<Vec<OsString>, String> {
 #[rustfmt::skip]
 pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
     ("Build, once", &[
-        e("align", "align", "reads (FASTQ or SRA, raw: trimmed in memory) aligned straight to .sjc", "hesjc align --index mm39 --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a\nhesjc align --index mm39 --sra SRR30424934.sra -o sjc/SRR30424934\nhesjc align --index mm39 --sra x.sra -o sjc/x --set snp_fasta=mm39.fa --bam coord"),
+        e("align", "align", "reads (FASTQ or SRA, raw: trimmed in memory) aligned straight to .sjc", "hesjc align --index mm39 --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a\nhesjc align --index mm39 --sra SRR30424934.sra -o sjc/SRR30424934\nhesjc align --index mm39 --sra x.sra -o sjc/x --bam coord\nhesjc align --index mm39 --sra a_lane1.sra --sra a_lane2.sra -o sjc/a"),
         e("align index", "align-index", "the genome index of align", "hesjc align index --fasta mm39.fa -o mm39\nhesjc align motif --index mm39\nhesjc align annot --gtf mm39.gtf -o mm39"),
         e("align motif", "align-motif", "the splice-motif tables of an index", "hesjc align motif --index mm39"),
         e("align annot", "align-annot", "the annotation tables of an index", "hesjc align annot --gtf mm39.gtf -o mm39"),
@@ -122,7 +122,7 @@ pub(crate) const GROUPS: &[(&str, &[Entry])] = &[
         e("anno assemble", "assemble-gtf", "new transcripts from the junction chains, as GTF", "hesjc anno assemble sjc/*.sjc --jcdb genes.jcdb -o new.gtf"),
     ]),
     ("Files", &[
-        e("file info", "info", "what a file holds", "hesjc file info sjc/a.sjc\nhesjc file info cells cells/x.ssjc"),
+        e("file info", "info", "what a file holds; --csv: a row per file from its header (catalogues)", "hesjc file info sjc/a.sjc\nhesjc file info cells cells/x.ssjc\nhesjc file info --csv sjc/*.sjc"),
         e("file meta", "meta", "the metadata of a file; --set writes a value", "hesjc file meta sjc/a.sjc\nhesjc file meta sjc/a.sjc --set qc.rin=8.5"),
         e("file strand", "strand", "library type of the samples", "hesjc file strand sjc"),
         e("file upgrade", "upgrade", "older .sjc files to the current format", "hesjc file upgrade sjc/*.sjc"),
@@ -184,7 +184,8 @@ const ARGS: &[(&str, &str, &str)] = &[
     ("decon-ref", "species", "species written into the reference"),
     ("export", "b2", "rmats: the samples of the second group, `,` separated"),
     ("nmd", "fasta", "genome (with .fai)"),
-    ("info", "args", "a .sjc, .ssjc, .lsjc or .jcdb file; with `cells` before it the reads of every barcode"),
+    ("info", "args", "a .sjc, .ssjc, .lsjc or .jcdb file; with `cells` before it the reads of every barcode; with --csv any number of .sjc / .ssjc / .lsjc"),
+    ("info", "csv", "file,version,build,records,paired,snp,links,pairs,multi,aligner per file, from its header and index alone (no table read); version 0: not a complete file"),
     ("variants", "fasta", "genome (with .fai): adds the codon change"),
     ("variants", "out", "output table (TSV)"),
     ("variants", "paths", "also the splice paths of the reads with and without each variant (TSV)"),

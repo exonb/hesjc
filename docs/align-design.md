@@ -93,6 +93,18 @@
   take ≤ 8 diagonals, preferring within-gene and longer seeds; on each take the best ungapped +1/−2 segment, and when there is an annotated intron near the end and the score is higher, jump to the corresponding exon
   and continue (≤ 3 times per side); ≤ 5 mismatches (STAR 10 per pair), ≥ 32% aligned, keep the best within 1 point. No novel junctions or microexons; tag `.loose`.
   STAR has no second-round alignment; its single round of scoring tolerates these mismatches (SAM 0x100 marks non-primary positions of multimappers, not a second round).
+- Far tier (after the loose tier, same switch): a mate with a variant every < 32 nt (HLA and other divergent alleles) has no exact 32-mer, so no seed and no diagonal.
+  Every 16-mer of the mate is looked up among the index minimizers (those stored at ≤ 64 places; repeats cast no vote); diagonals with ≥ 2 votes are scored as in the
+  loose tier, with its limits. A random 16-mer lands on a given diagonal with odds about 1e-9, so two votes on one are not chance. The order of the tiers keeps exact
+  explanations first: a mate reaches this tier only when every earlier one is empty, so it cannot take a read from a better place.
+- Wide tier (last): a mate with more than 5 mismatches, or with an indel among them, on a voted diagonal: ungapped with ≤ 10 mismatches (STAR's
+  outFilterMismatchNmax, per pair), or two voted diagonals ≤ 10 apart joined by one indel, placed where the prefix score on one and the suffix score on the other
+  add to the most (best prefix ending / suffix starting at every read position), kept only when the indel beats the better single diagonal by more than its penalty.
+  Tag `.wide`. A pair with a loose or wide mate holds ≤ 10 mismatches in total.
+- Variants in clusters (measured 2026-12-28 on HG00096 with its 1000 Genomes genotypes, `hesjc dev allelecmp --truth`): at isolated and non-HLA clustered true
+  heterozygous sites the alt reads equal STAR's; most of the remaining gap at clustered sites was RNA editing (sites where the DNA is reference). In HLA, true
+  heterozygous sites with ≥ 3 neighbours in a read: alt reads aligner/STAR 0.768 → 0.792 (far) → 0.944 (wide and the pair budget of the rescue, section 4),
+  alt share 0.450 against STAR's 0.470; the far tier costs 3% of the mapping time.
 - indel (on by default, off with `--no-indel`): the one edit of the tolerant tier may also be a deletion (< 20, otherwise an intron) or an insertion (≤ 10), with ≥ 8 exact bases on each side;
   penalty 2 + 2 × length (insertions + length again), left-aligned. WT_1: unmapped pairs 1.08 M → 0.96 M, about 270 k more alignments with indels,
   junctions and microexons unchanged, time +3%. CIGAR uses I/D, NM counts indel bases, MD uses ^.
@@ -140,8 +152,11 @@
   with `--unpaired` they are written as single alignments (no 0x2), and mates aligned alone count in ReadsPerGene. mm_AG_24M WT_1: such mates were about 3.5% of fragments (raw fq, mostly adapters).
 - Keep only the best alignment per locus, report loci within 1 point of the best; NH = number of loci, > 10 counts as unmapped; MAPQ 255/3/1/0.
 - Mate rescue: when a mate has no explanation, the two make no proper pair, or every proper pair clips a mate, each mate is looked for within 1 kb of
-  the other's alignments: on every diagonal of a 12-mer of the window, the best +1/−2 ungapped segment continued through annotated introns (`loose_on`,
-  the loose tier's step), ≥ 66% of the mate, ≤ 4 mismatches, unique in the window; the rescued alignments join the others before pairing.
+  the other's alignments: on every diagonal of a 12-mer of the window, and on every two such diagonals ≤ 10 apart joined by one indel, the best +1/−2 segment
+  continued through annotated introns (`wide_on`, the wide tier's step), ≥ 66% of the mate, unique in the window. Its mismatches are what the pair has left:
+  10 minus those of the anchoring mate (STAR counts per pair). The rescued alignments join the others before pairing.
+- `hesjc dev matediff` lists the mapped mates only one of two BAM files of the same reads has, by tier, mismatches, shape and whether the other mate is mapped
+  there: every mate only the aligner mapped turned out to be a whole pair STAR never saw (fastp had dropped it, section 6a).
 - Self-check: every alignment is checked base by base against the genome; mismatches (excluding `--var` variants) beyond what the explanation allows count as violations; the violation count goes into
   the summary, and the program errors if it is nonzero.
 
@@ -172,6 +187,9 @@ Coordinate sorting goes through `sorter`: fully in memory within half the memory
 compression level, segment first keys as index, one at a time); finally the key space is cut into ranges by cumulative size, and each range in parallel reads the relevant segments from every temp file,
 k-way merges, compresses, and writes in order; the result equals a full in-memory sort (WT_1 full-sample finish 34 → 22 s).
 The sorted records go to the scan of the `.sjc` in memory (`hesjc_scan::SjcFeed`): the same tables as a scan of the coordinate-sorted BAM, without the BAM. The `.sjc` stores, where a scan stores its BAM's fingerprint, the fingerprint of the reads (size, first and last MB of every input), the index, the annotation and the options.
+By default it carries the allele table and links against the genome of the index (HG00096, 26 M pairs: 33 MB without, 40.5 MB with; the BAM is 5.9 GB). The places of
+multi-mapped reads (`--set multi=true`) are not kept by default: they fix only which copy of identical genes gets a read (PAR X/Y, rDNA, segmental duplicates;
+genes discordant with STAR 514 → 228) for a file a third larger, and a run of one aligner already places them the same way in every sample.
 At the end of a run the wait / work time of each stage is printed (`[align] stages`): a stage that waits on neither side is the bottleneck. Output work used to run on the collect thread
 serially batch by batch, and the alignment thread pool spent 106 s (WT_1 full sample) waiting for it; after that, in-batch dedup in the prepare stage + key computation outside the pool became the bottleneck.
 Both fixes left output byte-identical. Then the dictionary became the bottleneck: still slow after sharding, because he_par's `claim` made callers outside the pool only wait, with the parallel tasks
@@ -188,9 +206,12 @@ too poor to match); shorter tails are left to the overlap, since the last 5 base
 Adapters exposed by both mates at the same position (≥ 5 bases each, chance about 4^-10) are also trimmed: fragments a few bases shorter than the read length whose two mates have
 too many mismatches to overlap (0.19% of the first 1 M human CTRL_3 pairs; untrimmed they become unmapped). Searching only the first 30 positions was tried: human CTRL_3 (MGI adapter, 7% read-through) got 45k more unmapped pairs from it. Single-end follows fastp (≥ 5 bases).
 poly(G) is always on: fastp decides by instrument from the read name, and SRA
-read names carry no instrument information. Overlap and adapter comparisons are 2-bit packed, 32 bases per comparison. `hesjc align` trims but does not filter (low-quality, N-rich mates are handled by the aligner
-itself); statistics go to PREFIX.trim.csv and the fragment length distribution to PREFIX.insert.csv; `hesjc fq` writes trimmed FASTQ and, as
-fastp defaults, drops read pairs with > 40% bases below Q15, N > 5, or length < 15, for use by other tools.
+read names carry no instrument information. Overlap and adapter comparisons are 2-bit packed, 32 bases per comparison. After trimming, pairs are dropped as fastp's
+defaults drop them: a mate with > 40% bases below Q15, N > 5, or length < 15 (`--no-filter` maps them). The aligner once mapped these itself, but a STAR run
+on fastp output never sees them, and on HG00096 (from the raw `.sra`) they were 1.16 M of 27.26 M pairs, 1.5 M more mapped mates than STAR, nearly all
+whole pairs; with the filter the kept pairs are 26,098,543 against fastp's 26,097,499, mapped mates 51.45 M against STAR's 51.66 M, and the gene counts are
+those of a run on fastp's FASTQ. Statistics go to PREFIX.trim.csv and the fragment length distribution to PREFIX.insert.csv; `hesjc fq` writes trimmed and
+filtered FASTQ for use by other tools.
 Pair-by-pair comparison with fastp (first 2 M pairs of WT_1): both mate lengths identical for 99.90%; the rest is mainly fastp accepting "overlaps" with a dozen
 mismatches in the first 50 bases (it only breaks off comparison within the first 50 bases), and the two choosing different overlap lengths in repeats.
 

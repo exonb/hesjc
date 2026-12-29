@@ -8,7 +8,7 @@
 use crate::cache::seq_key;
 use crate::trim::{self, Cut, Fail, Stats, TrimCfg};
 use anyhow::{Context, Result, bail, ensure};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, sync_channel};
 
 /// (name, seq 1, seq 2, qual 1, qual 2); single-end: mate 2 empty
@@ -23,13 +23,16 @@ const THREADS: usize = 4;
 pub enum Input<'a> {
     /// FASTQ (gzip or plain): mate 1, mate 2 (None: single-end; mate 2 is empty and never mapped or written)
     Fastq(&'a Path, Option<&'a Path>),
-    /// an unaligned SRA run read directly (he_sra), and whether its spots are pairs
-    Sra(&'a Path, bool),
+    /// unaligned SRA runs of one library read directly (he_sra), one after the other, and whether their spots are pairs
+    Sra(&'a [PathBuf], bool),
 }
 
 impl<'a> Input<'a> {
-    pub fn sra(p: &'a Path) -> Result<Self> {
-        Ok(Input::Sra(p, he_sra::Run::open(p)?.paired()))
+    pub fn sra(p: &'a [PathBuf]) -> Result<Self> {
+        ensure!(!p.is_empty(), "no SRA run");
+        let pe = p.iter().map(|x| Ok(he_sra::Run::open(x)?.paired())).collect::<Result<Vec<bool>>>()?;
+        ensure!(pe.iter().all(|&x| x == pe[0]), "the runs mix paired and single-end spots");
+        Ok(Input::Sra(p, pe[0]))
     }
     pub fn paired(&self) -> bool {
         match self {
@@ -41,7 +44,7 @@ impl<'a> Input<'a> {
     pub fn files(&self) -> Vec<&'a Path> {
         match *self {
             Input::Fastq(r1, r2) => std::iter::once(r1).chain(r2).collect(),
-            Input::Sra(p, _) => vec![p],
+            Input::Sra(p, _) => p.iter().map(PathBuf::as_path).collect(),
         }
     }
 }
@@ -151,9 +154,10 @@ pub fn source(i: &Input, max: Option<u64>) -> Result<Receiver<Result<Vec<Pair>>>
                 }
             });
         }
-        Input::Sra(p, _) => {
-            let run = he_sra::Run::open(p)?;
+        Input::Sra(ps, _) => {
+            let runs = ps.iter().map(|p| he_sra::Run::open(p)).collect::<std::result::Result<Vec<_>, _>>()?;
             std::thread::spawn(move || {
+              for run in &runs {
                 let (first, _) = run.spots();
                 let ranges: Vec<(i64, i64)> = run.ranges(BATCH as u64).into_iter().filter(|r| ((r.0 - first) as u64) < left).collect();
                 for grp in ranges.chunks(THREADS) {
@@ -180,6 +184,7 @@ pub fn source(i: &Input, max: Option<u64>) -> Result<Receiver<Result<Vec<Pair>>>
                         }
                     }
                 }
+              }
             });
         }
     }

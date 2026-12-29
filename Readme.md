@@ -116,7 +116,7 @@ hesjc export bam sjc/a.sjc --fasta genome.fa --region chr2:76700000-76900000 -o 
 | task | command |
 |---|---|
 | BAM to `.sjc`, many at once | `hesjc scan --bam a.bam --bam b.bam -o sjc` |
-| raw reads (FASTQ or an SRA run) to `.sjc`, aligned and trimmed in memory | `hesjc align --index idx --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a` |
+| raw reads (FASTQ or an SRA run) to `.sjc` with alleles, trimmed and filtered as fastp in memory | `hesjc align --index idx --r1 a_1.fq.gz --r2 a_2.fq.gz -o sjc/a` |
 | ... the genome index, once | `hesjc align index`, `hesjc align motif`, `hesjc align annot` |
 | FASTQ trimmed as fastp, of FASTQ or an SRA run | `hesjc fq --sra x.sra --o1 x_1.fq.gz --o2 x_2.fq.gz` |
 | ... with the mate pairs, which `export dexseq` counts | `hesjc scan --bam a.bam -o sjc --pairs` |

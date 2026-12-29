@@ -34,4 +34,4 @@ hesjc_algo = { workspace = true }
 hesjc_anno = { workspace = true }
 hesjc_align = { workspace = true }
 he_hash = { workspace = true }
-mimalloc = "0.1"
+libmimalloc-sys = "0.1"

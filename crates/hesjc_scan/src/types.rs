@@ -131,6 +131,9 @@ pub struct ScanOpts {
     /// also record the pair section (`fpair` / `fpair_ex`: every clean pair on one reference that is not merged, once; needs
     /// `mate_merge`). Holds every mate until its partner comes: more memory than a scan without
     pub pairs: bool,
+    /// bulk short reads: also record the multi-set table (`MULTI`: every distinct set of places of the multi-mapped reads, with
+    /// its read count; the gene EM then splits each read over its own places). Off by default: a larger file for little gain
+    pub multi: bool,
     /// long reads (`.lsjc`): `NH` may be missing (then a read is multi-mapped at MAPQ 0), the transcript's strand is in `ts`, no
     /// secondary alignment is kept, a molecule is the read that shows the most of it
     pub long: bool,

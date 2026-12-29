@@ -218,6 +218,16 @@ Counting every base of every cell on the way would cost far more than the result
 bases (+1 at its start, -1 after its end) and its few other bases; when a page of positions is complete, the running
 sum of each cell is read at the sites only.
 
+### 5.3 Multi-set table
+
+The read tables keep only the primary of a multi-mapped read, so which copy of a duplicated gene it counts for is the
+aligner's arbitrary choice (one aligner puts the pseudo-autosomal reads on X, another on Y). With `multi` set, the scan
+also records every distinct set of places of the multi-mapped reads (reference, orientation and the blocks of both
+mates at each place) with its read count, and the gene EM gives each such read the union of the transcripts it fits at
+any of its places instead of those at its primary. Places are delta-coded and deflated; still the file grows by about a
+third for a few hundred genes in duplicated families, so the table is off by default and enters the fingerprint only
+when on.
+
 ## 6. Scan engine
 
 ### 6.1 BAM decoding

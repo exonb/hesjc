@@ -42,17 +42,60 @@ pub(crate) struct Sites {
     pub(crate) ls: Vec<u32>,
 }
 
+/// Sites as sorted (position, gene), with the first index of every 1 kb of genome: a binary search over all sites
+/// of the genome misses the cache at most of its steps.
+pub(crate) struct SiteTab {
+    v: Vec<(u32, u32)>,
+    off: Vec<u32>,
+}
+
+const SBIN: u32 = 10;
+
+impl SiteTab {
+    fn new(mut v: Vec<(u32, u32)>, len: usize) -> Self {
+        v.sort_unstable();
+        let mut off = vec![0u32; (len >> SBIN) + 2];
+        for x in &v {
+            off[(x.0 >> SBIN) as usize + 1] += 1;
+        }
+        let mut n = 0;
+        for o in &mut off {
+            n += *o;
+            *o = n;
+        }
+        SiteTab { v, off }
+    }
+    /// the sites at positions >= p
+    #[inline]
+    pub(crate) fn from(&self, p: u32) -> &[(u32, u32)] {
+        let mut i = self.off[((p >> SBIN) as usize).min(self.off.len() - 1)] as usize;
+        while i < self.v.len() && self.v[i].0 < p {
+            i += 1;
+        }
+        &self.v[i..]
+    }
+    #[inline]
+    fn any(&self, p: u32) -> bool {
+        self.from(p).first().is_some_and(|x| x.0 == p)
+    }
+    #[inline]
+    fn has(&self, p: u32, gene: u32) -> bool {
+        self.from(p).iter().take_while(|x| x.0 == p).any(|x| x.1 == gene)
+    }
+}
+
 pub struct Annot {
     pub genes: Vec<Gene>,
-    /// (site, gene) sorted
-    pub(crate) lsites: Vec<(u32, u32)>,
-    pub(crate) rsites: Vec<(u32, u32)>,
+    /// intron starts / intron ends of all genes
+    pub(crate) lsites: SiteTab,
+    pub(crate) rsites: SiteTab,
     pub(crate) sites: Vec<Sites>,
     pub(crate) introns: he_hash::AHashSet<u64>,
     pub(crate) inlocus: Vec<u64>,
-    /// genes overlapping each 64 kb bin, in descending gspan order: gbin[gboff[b]..gboff[b+1]]
+    /// genes overlapping each 64 kb bin, in descending gspan order: gbin[gboff[b]..gboff[b+1]], as
+    /// (start, end, gene)
     pub(crate) gboff: Vec<u32>,
-    pub(crate) gbin: Vec<u32>,
+    pub(crate) gbin: Vec<(u32, u32, u32)>,
     /// merged annotated exons of each gene (empty without transcripts.tsv)
     pub(crate) gene_ex: Vec<Vec<(u32, u32)>>,
 }
@@ -111,8 +154,6 @@ impl Annot {
                 rsites.push((a, gi as u32));
             }
         }
-        lsites.sort_unstable();
-        rsites.sort_unstable();
         // the enumeration skips genome stretches outside every gene span when it looks for junctions
         for &(p, gi) in lsites.iter().chain(&rsites) {
             let g = &genes[gi as usize];
@@ -170,6 +211,7 @@ impl Annot {
         }
         let mut gspan: Vec<(u32, u32, u32)> = genes.iter().enumerate().map(|(i, g)| (g.start, g.end, i as u32)).collect();
         gspan.sort_unstable();
+        let (lsites, rsites) = (SiteTab::new(lsites, ix.meta.genome_len as usize), SiteTab::new(rsites, ix.meta.genome_len as usize));
         let nbin = (ix.meta.genome_len as usize >> GBIN) + 1;
         let mut per: Vec<Vec<u32>> = vec![vec![]; nbin];
         for (rank, &(st, en, _)) in gspan.iter().enumerate().rev() {
@@ -183,7 +225,7 @@ impl Annot {
         let mut gbin = vec![];
         for v in &per {
             gboff.push(gbin.len() as u32);
-            gbin.extend(v.iter().map(|&rk| gspan[rk as usize].2));
+            gbin.extend(v.iter().map(|&rk| gspan[rk as usize]));
         }
         gboff.push(gbin.len() as u32);
         drop(per);
@@ -194,7 +236,7 @@ impl Annot {
                 inlocus[p >> 6] |= 1 << (p & 63);
             }
         }
-        eprintln!("[align] {} genes, {} intron starts, {} intron ends, {} introns", ng, lsites.len(), rsites.len(), introns.len());
+        eprintln!("[align] {} genes, {} intron starts, {} intron ends, {} introns", ng, lsites.v.len(), rsites.v.len(), introns.len());
         // merged exons per gene: a short novel block overlapping one is an alternative site, not a microexon
         let mut gene_ex: Vec<Vec<(u32, u32)>> = vec![vec![]; ng];
         let tp = dir.join("transcripts.tsv");
@@ -224,8 +266,9 @@ impl Annot {
         }
         Ok(Annot { genes, lsites, rsites, sites, introns, inlocus, gboff, gbin, gene_ex })
     }
+    /// does a gene span hold p (a diagonal may point past the end of the genome: no)
     pub fn in_locus(&self, p: u32) -> bool {
-        (self.inlocus[p as usize >> 6] >> (p & 63)) & 1 == 1
+        self.inlocus.get(p as usize >> 6).is_some_and(|w| (w >> (p & 63)) & 1 == 1)
     }
     /// does some gene span hold a position of [lo, hi] (inclusive)
     #[inline]
@@ -253,9 +296,8 @@ impl Annot {
     pub(crate) fn genes_at(&self, p: u32, out: &mut Vec<u32>) {
         out.clear();
         let b = (p >> GBIN) as usize;
-        for &gi in &self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize] {
-            let g = &self.genes[gi as usize];
-            if g.start <= p && p < g.end {
+        for &(s, e, gi) in &self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize] {
+            if s <= p && p < e {
                 out.push(gi);
             }
         }
@@ -263,9 +305,8 @@ impl Annot {
     /// append genes whose span overlaps [s, e)
     pub(crate) fn genes_overlapping(&self, s: u32, e: u32, out: &mut Vec<u32>) {
         for b in (s >> GBIN) as usize..=((e - 1) >> GBIN) as usize {
-            for &gi in &self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize] {
-                let g = &self.genes[gi as usize];
-                if g.start < e && s < g.end {
+            for &(gs, ge, gi) in &self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize] {
+                if gs < e && s < ge {
                     out.push(gi);
                 }
             }
@@ -283,22 +324,22 @@ impl Annot {
         let g = &self.genes[gi as usize];
         g.start <= p && p < g.end
     }
-    /// is [e, a) an annotated intron (of any gene)
     /// is e an annotated intron start of any gene
     pub(crate) fn any_l(&self, e: u32) -> bool {
-        self.lsites.get(self.lsites.partition_point(|x| x.0 < e)).is_some_and(|x| x.0 == e)
+        self.lsites.any(e)
     }
     /// is a an annotated intron end of any gene
     pub(crate) fn any_r(&self, a: u32) -> bool {
-        self.rsites.get(self.rsites.partition_point(|x| x.0 < a)).is_some_and(|x| x.0 == a)
+        self.rsites.any(a)
     }
+    /// is [e, a) an annotated intron (of any gene)
     pub(crate) fn is_intron(&self, e: u32, a: u32) -> bool {
         self.introns.contains(&(((e as u64) << 32) | a as u64))
     }
     pub(crate) fn is_l(&self, gi: u32, e: u32) -> bool {
-        self.sites[gi as usize].l.binary_search(&e).is_ok()
+        self.lsites.has(e, gi)
     }
     pub(crate) fn is_r(&self, gi: u32, a: u32) -> bool {
-        self.sites[gi as usize].r.binary_search(&a).is_ok()
+        self.rsites.has(a, gi)
     }
 }

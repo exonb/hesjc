@@ -73,9 +73,10 @@ pub(crate) struct Reads {
     /// mate 2; without it the reads are single-end
     #[arg(long)]
     r2: Option<PathBuf>,
-    /// an unaligned SRA run (.sra) read directly, without fasterq-dump: pairs or single reads by its layout
+    /// an unaligned SRA run (.sra) read directly, without fasterq-dump: pairs or single reads by its layout. Repeated: the runs of
+    /// one library, read one after the other (all paired or all single-end)
     #[arg(long, conflicts_with_all = ["r1", "r2"])]
-    sra: Option<PathBuf>,
+    sra: Vec<PathBuf>,
     /// only the first N pairs
     #[arg(long)]
     max_pairs: Option<u64>,
@@ -83,10 +84,10 @@ pub(crate) struct Reads {
 
 impl Reads {
     fn input(&self) -> Result<Input<'_>> {
-        Ok(match (&self.sra, &self.r1) {
-            (Some(p), _) => Input::sra(p)?,
-            (None, Some(r1)) => Input::Fastq(r1, self.r2.as_deref()),
-            (None, None) => bail!("give --r1 or --sra"),
+        Ok(match &self.r1 {
+            _ if !self.sra.is_empty() => Input::sra(&self.sra)?,
+            Some(r1) => Input::Fastq(r1, self.r2.as_deref()),
+            None => bail!("give --r1 or --sra"),
         })
     }
 }

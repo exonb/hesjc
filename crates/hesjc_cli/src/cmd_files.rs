@@ -272,16 +272,62 @@ pub fn run(cmd: Cmd) -> Result<()> {
             s.write_safe(&out)?;
             eprintln!("r3-sjc {}: {} -> {} ({:.1}s)", s.sample, rep.line(), out.display(), t.elapsed().as_secs_f64());
         }
-        Cmd::Info { args } => {
+        Cmd::Info { args, csv: true } => heads_csv(&args)?,
+        Cmd::Info { args, .. } => {
             let (file, kind) = match &args[..] {
                 [k, f] => (f.clone(), k.to_string_lossy().into_owned()),
-                a => (a[0].clone(), a[0].extension().map_or(String::new(), |e| e.to_string_lossy().into_owned())),
+                [f] => (f.clone(), f.extension().map_or(String::new(), |e| e.to_string_lossy().into_owned())),
+                _ => bail!("info: one FILE (or `cells FILE`); many files with --csv"),
             };
             info(&file, &kind)?
         }
         _ => unreachable!("not a command of this group"),
     }
     Ok(())
+}
+
+/// `info --csv`: one row per file from its header and index (no table is read). version 0: not a complete file of the format;
+/// a version this build cannot open has only its version. aligner: `hesjc align ...` of an aligned run, or the first @PG of
+/// the scanned BAM (name and version).
+fn heads_csv(files: &[PathBuf]) -> Result<()> {
+    use std::io::Write;
+    let mut w = std::io::BufWriter::new(std::io::stdout().lock());
+    writeln!(w, "file,version,build,records,paired,snp,links,pairs,multi,aligner")?;
+    for f in files {
+        let v = Sjc::version(f).unwrap_or(0);
+        let q = |x: &str| if x.contains([',', '"']) { format!("\"{}\"", x.replace('"', "\"\"")) } else { x.to_string() };
+        match Sjc::peek(f) {
+            Some(s) => {
+                let b = |x: bool| if x { "1" } else { "0" };
+                writeln!(
+                    w,
+                    "{},{v},{},{},{},{},{},{},{},{}",
+                    q(&f.display().to_string()),
+                    s.build,
+                    s.stats.n_records,
+                    b(s.stats.n_paired > 0),
+                    b(s.alleles.is_some()),
+                    b(s.links.is_some()),
+                    b(s.fpair_info),
+                    b(s.multi.is_some()),
+                    q(&aligner_of(&s.meta))
+                )?;
+            }
+            None => writeln!(w, "{},{v},,,,,,,,", q(&f.display().to_string()))?,
+        }
+    }
+    Ok(())
+}
+
+/// What made a file, from its metadata: the program of `align:`, else the first @PG of the BAM header (PN and VN)
+fn aligner_of(meta: &str) -> String {
+    if let Some(p) = meta.lines().skip_while(|l| !l.starts_with("align:")).skip(1).take_while(|l| l.starts_with(' ')).find_map(|l| l.trim().strip_prefix("program:")) {
+        return p.trim().trim_matches(['\'', '"']).to_string();
+    }
+    // a header line is a YAML string: its tabs may be written as `\t`
+    let Some(pg) = meta.lines().find_map(|l| l.find("@PG").map(|i| l[i..].replace("\\t", "\t"))) else { return String::new() };
+    let tag = |t: &str| pg.split(['\t', ' ']).find_map(|x| x.trim_matches(['\'', '"']).strip_prefix(t)).map(str::to_string);
+    [tag("PN:").or_else(|| tag("ID:")), tag("VN:")].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
 fn info(file: &Path, kind: &str) -> Result<()> {

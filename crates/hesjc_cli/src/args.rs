@@ -4,7 +4,7 @@ use crate::VERSION;
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "hesjc", version = VERSION, about = "hesjc: BAM files -> .sjc read tables, their upgrades and imports; the .jcdb annotation index, and queries on both")]
+#[command(name = "hesjc", version = VERSION, long_version = crate::long_version(), about = "hesjc: BAM files -> .sjc read tables, their upgrades and imports; the .jcdb annotation index, and queries on both")]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) cmd: Cmd,
@@ -652,10 +652,13 @@ pub(crate) enum Cmd {
         dump_out: Option<PathBuf>,
     },
     /// show what a .sjc, .ssjc, .lsjc or .jcdb file holds: `info FILE`; `info cells FILE`: the reads of every barcode of a .ssjc or
-    /// .lsjc (CSV)
+    /// .lsjc (CSV); `info --csv FILE...`: a CSV row per .sjc / .ssjc / .lsjc from its header and index alone, for catalogues
+    /// (format version, build, records, which optional tables it has, what made it)
     Info {
-        #[arg(value_name = "[cells] FILE", required = true, num_args = 1..=2)]
+        #[arg(value_name = "[cells] FILE", required = true, num_args = 1..)]
         args: Vec<PathBuf>,
+        #[arg(long)]
+        csv: bool,
     },
     /// candidates for exons the annotation lacks, straight from .sjc files: two splice sites, each joined to the outside by an
     /// unannotated junction, with no annotated exon there. A CSV row per candidate: the junctions, reads, samples and studies of each
