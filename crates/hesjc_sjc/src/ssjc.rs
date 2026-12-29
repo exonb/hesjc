@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn roundtrip_and_pseudobulk() {
-        let mk = |bc: u32, js: u32, c: u32| (SpKey { ref_id: 0, ori: 1, xs: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l: 50, r: 50, j: vec![(js, js + 100)], bc, ind: None }, c);
+        let mk = |bc: u32, js: u32, c: u32| (SpKey { ref_id: 0, ori: 1, xs: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l: 50, r: 50, j: vec![(js, js + 100)].into(), bc, ind: None }, c);
         let ex = |bc: u32, c: u32| (ExKey { ref_id: 0, ori: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: 10, alen: 90, bc, net: 0 }, c);
         let mut s = Sjc { sample: "S".into(), refs: vec![("1".into(), 5000)], ..Default::default() };
         s.set_tables(vec![mk(1, 100, 2), mk(2, 100, 3), mk(3, 100, 5), mk(1, 400, 1)], vec![ex(1, 1), ex(2, 4)], vec![], vec![]);

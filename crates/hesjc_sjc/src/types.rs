@@ -171,10 +171,103 @@ pub struct SpKey {
     pub tail: u8,
     pub l: u32,
     pub r: u32,
-    pub j: Vec<(u32, u32)>,
+    pub j: Juncs,
     /// cell / spot barcode index (1-based into `BcMeta::barcodes`, 0 = none); always 0 in a bulk `.sjc`
     pub bc: u32,
     pub ind: Option<Box<Indel>>,
+}
+
+/// The junctions (js, je) of a splice pattern: up to [`Juncs::INLINE`] in place (nearly every short read), more on the heap. Reads,
+/// compares and hashes as the slice (as the `Vec` it replaces).
+#[derive(Clone)]
+pub enum Juncs {
+    In(u8, [(u32, u32); Juncs::INLINE]),
+    Heap(Box<[(u32, u32)]>),
+}
+
+impl Juncs {
+    pub const INLINE: usize = 2;
+    pub fn as_slice(&self) -> &[(u32, u32)] {
+        match self {
+            Juncs::In(n, a) => &a[..*n as usize],
+            Juncs::Heap(v) => v,
+        }
+    }
+}
+
+impl Default for Juncs {
+    fn default() -> Juncs {
+        Juncs::In(0, [(0, 0); Juncs::INLINE])
+    }
+}
+
+impl std::ops::Deref for Juncs {
+    type Target = [(u32, u32)];
+    fn deref(&self) -> &[(u32, u32)] {
+        self.as_slice()
+    }
+}
+
+impl From<&[(u32, u32)]> for Juncs {
+    fn from(v: &[(u32, u32)]) -> Juncs {
+        if v.len() <= Juncs::INLINE {
+            let mut a = [(0, 0); Juncs::INLINE];
+            a[..v.len()].copy_from_slice(v);
+            Juncs::In(v.len() as u8, a)
+        } else {
+            Juncs::Heap(v.into())
+        }
+    }
+}
+
+impl From<Vec<(u32, u32)>> for Juncs {
+    fn from(v: Vec<(u32, u32)>) -> Juncs {
+        if v.len() <= Juncs::INLINE { Juncs::from(&v[..]) } else { Juncs::Heap(v.into_boxed_slice()) }
+    }
+}
+
+impl FromIterator<(u32, u32)> for Juncs {
+    fn from_iter<I: IntoIterator<Item = (u32, u32)>>(it: I) -> Juncs {
+        let mut it = it.into_iter();
+        let mut a = [(0, 0); Juncs::INLINE];
+        for n in 0..Juncs::INLINE {
+            match it.next() {
+                Some(x) => a[n] = x,
+                None => return Juncs::In(n as u8, a),
+            }
+        }
+        match it.next() {
+            None => Juncs::In(Juncs::INLINE as u8, a),
+            Some(x) => Juncs::Heap(a.into_iter().chain(std::iter::once(x)).chain(it).collect()),
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a Juncs {
+    type Item = &'a (u32, u32);
+    type IntoIter = std::slice::Iter<'a, (u32, u32)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl PartialEq for Juncs {
+    fn eq(&self, o: &Juncs) -> bool {
+        self.as_slice() == o.as_slice()
+    }
+}
+impl Eq for Juncs {}
+
+impl std::hash::Hash for Juncs {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.as_slice().hash(h)
+    }
+}
+
+impl std::fmt::Debug for Juncs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
+    }
 }
 
 /// Exon pattern: a read of a single block.

@@ -64,7 +64,7 @@ pub fn import_counts(path: &Path) -> Result<Sjc> {
                     "-" => 2,
                     _ => 0,
                 };
-                let k = SpKey { ref_id: ref_of(t[1])?, ori: 0, xs, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l, r: rl - l, j: vec![(js, je)], bc: 0, ind: None };
+                let k = SpKey { ref_id: ref_of(t[1])?, ori: 0, xs, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l, r: rl - l, j: vec![(js, je)].into(), bc: 0, ind: None };
                 let e = sp.entry(k).or_insert(0);
                 *e = e.saturating_add(c);
                 n_reads += c as u64;

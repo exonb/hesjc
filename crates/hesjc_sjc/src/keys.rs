@@ -3,7 +3,7 @@
 //! (they start with the number of their flag tuples, never 0); a block of v11 with two (v10 follows its 0 with that number). Blocks
 //! of every layout are read, also side by side in one file; v11 adds the clip side column.
 use crate::col::{get_col, put_col, put_varint};
-use crate::types::{flags, outcome, qual, tail, Canon, Cur, ExKey, Indel, Rec, ScanStats, SpKey, Tab, TabBuilder, MERGED_CLIP};
+use crate::types::{flags, outcome, qual, tail, Canon, Cur, ExKey, Indel, Juncs, Rec, ScanStats, SpKey, Tab, TabBuilder, MERGED_CLIP};
 use anyhow::{bail, Result};
 
 impl ScanStats {
@@ -450,7 +450,7 @@ impl Rec for SpKey {
                 rr[i] as i64
             };
             let (lclip, tail) = sides[i];
-            out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, lclip, tail, l: l[i] as u32, r: r as u32, j: j.clone(), bc: bc[i] as u32, ind }, cnt[i] as u32));
+            out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, lclip, tail, l: l[i] as u32, r: r as u32, j: Juncs::from(&j[..]), bc: bc[i] as u32, ind }, cnt[i] as u32));
         }
         Ok(())
     }

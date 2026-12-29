@@ -4,7 +4,7 @@ use crate::types::*;
 use crate::types::{Indel, LKey, MERGED_CLIP};
 
 fn sp(ref_id: u32, ori: u8, xs: u8, js: u32) -> (SpKey, u32) {
-    (SpKey { ref_id, ori, xs, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l: 50, r: 50, j: vec![(js, js + 300), (js + 400, js + 900)], bc: 0, ind: None }, 3)
+    (SpKey { ref_id, ori, xs, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l: 50, r: 50, j: vec![(js, js + 300), (js + 400, js + 900)].into(), bc: 0, ind: None }, 3)
 }
 fn ex(ref_id: u32, start0: u32) -> (ExKey, u32) {
     (ExKey { ref_id, ori: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0, alen: 100, bc: 0, net: 0 }, 2)
@@ -113,7 +113,7 @@ fn blocks_of_many_patterns() {
                 a = b + 20 + rnd(300) as u32;
             }
             for _ in 0..1 + rnd(3) {
-                let mut k = SpKey { ref_id: r, ori: rnd(3) as u8, xs: rnd(3) as u8, flags: [0, 2, 64][rnd(3) as usize], pair: rnd(2) as u8, qual: 0, clip: [0, 0, 5, MERGED_CLIP][rnd(4) as usize], lclip: 0, tail: 0, l: 1 + rnd(150) as u32, r: 1 + rnd(150) as u32, j: j.clone(), bc: 0, ind: None };
+                let mut k = SpKey { ref_id: r, ori: rnd(3) as u8, xs: rnd(3) as u8, flags: [0, 2, 64][rnd(3) as usize], pair: rnd(2) as u8, qual: 0, clip: [0, 0, 5, MERGED_CLIP][rnd(4) as usize], lclip: 0, tail: 0, l: 1 + rnd(150) as u32, r: 1 + rnd(150) as u32, j: j.clone().into(), bc: 0, ind: None };
                 // clip sides (v11): only clipped patterns carry them, a merged fragment its mates' tails alone
                 if k.flags == 64 {
                     k.lclip = if k.clip == MERGED_CLIP { 0 } else { rnd(k.clip as u64 + 1) as u16 };
@@ -185,7 +185,7 @@ fn indel_roundtrip() {
         let js = 1000 + i * 37;
         let j = if i % 3 == 0 { vec![(js, js + 200), (js + 260, js + 900)] } else { vec![(js, js + 200)] };
         let ind = (i % 7 == 0 && i < 4000).then(|| Box::new(Indel { net: (i % 5) as i16 - 2, cut: j.iter().enumerate().map(|(w, _)| (1 + (i % 9) as u16, 3 + w as u16, -(w as i16))).collect() }));
-        sp.push((SpKey { ref_id: 0, ori: 1, xs: 0, flags: ind.is_some() as u8, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l: 40, r: 60, j, bc: 0, ind }, 1 + i % 4));
+        sp.push((SpKey { ref_id: 0, ori: 1, xs: 0, flags: ind.is_some() as u8, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l: 40, r: 60, j: j.into(), bc: 0, ind }, 1 + i % 4));
         ex.push((ExKey { ref_id: 0, ori: 1, flags: (i % 11 == 0) as u8, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, start0: js, alen: 150, bc: 0, net: if i % 11 == 0 && i < 4000 { -3 } else { 0 } }, 2));
     }
     let mut s = Sjc { sample: "S".into(), refs: vec![("1".into(), 1_000_000)], ..Default::default() };
@@ -259,12 +259,12 @@ fn pairs_are_links_to_mates() {
         let left = ExKey { ref_id: r, ori, start0: a, alen: 75 - clip as u32, clip, lclip: 0, tail: 0, flags: fl, ..m0.clone() };
         let b = left.end0() as u32 + 1 + rnd(300) as u32;
         exs.entry(format!("{left:?}")).or_insert((left.clone(), 0)).1 += 1u32;
-        let k = SpKey { ref_id: r, ori, xs: 0, flags: fl, pair: 0, qual: 0, clip: MERGED_CLIP, lclip: 0, tail: 0, l: left.alen, r: 75, j: vec![(left.end0() as u32, b)], bc: 0, ind: None };
+        let k = SpKey { ref_id: r, ori, xs: 0, flags: fl, pair: 0, qual: 0, clip: MERGED_CLIP, lclip: 0, tail: 0, l: left.alen, r: 75, j: vec![(left.end0() as u32, b)].into(), bc: 0, ind: None };
         let k = if i % 4 == 0 {
             // a spliced right mate
-            let s = SpKey { xs: 1, flags: 0, clip: 0, lclip: 0, tail: 0, l: 40, r: 35, j: vec![(b + 40, b + 900)], ..k.clone() };
+            let s = SpKey { xs: 1, flags: 0, clip: 0, lclip: 0, tail: 0, l: 40, r: 35, j: vec![(b + 40, b + 900)].into(), ..k.clone() };
             sps.entry(format!("{s:?}")).or_insert((s, 0)).1 += 1u32;
-            SpKey { xs: 1, r: 35, j: vec![k.j[0], (b + 40, b + 900)], ..k }
+            SpKey { xs: 1, r: 35, j: vec![k.j[0], (b + 40, b + 900)].into(), ..k }
         } else {
             let right = ExKey { ref_id: r, ori, start0: b, ..m0.clone() };
             exs.entry(format!("{right:?}")).or_insert((right, 0)).1 += 1;
@@ -272,7 +272,7 @@ fn pairs_are_links_to_mates() {
         };
         prs.entry(format!("{k:?}")).or_insert((k, 0)).1 += 1u32;
     }
-    let odd = SpKey { ref_id: 1, ori: 1, xs: 2, flags: 0, pair: 0, qual: 0, clip: MERGED_CLIP, lclip: 0, tail: 0, l: 7, r: 9, j: vec![(500, 600)], bc: 0, ind: None };
+    let odd = SpKey { ref_id: 1, ori: 1, xs: 2, flags: 0, pair: 0, qual: 0, clip: MERGED_CLIP, lclip: 0, tail: 0, l: 7, r: 9, j: vec![(500, 600)].into(), bc: 0, ind: None };
     prs.insert("odd".into(), (odd, 3));
     let mut s = Sjc { sample: "P".into(), refs: (0..3).map(|i| (format!("c{i}"), 1 << 30)).collect(), ..Default::default() };
     s.set_tables(sps.into_values().collect(), exs.into_values().collect(), vec![], vec![]);

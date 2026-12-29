@@ -24,7 +24,7 @@ fn sample(seed: u64) -> Sjc {
         m.iter()
             .map(|(&(ref_id, at, l, xs, flags), &c)| {
                 let j = if l % 3 == 0 { vec![(at, at + 500), (at + 560, at + 1000)] } else { vec![(at, at + 1000 * (1 + l % 2))] };
-                (SpKey { ref_id, ori: 0, xs, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, l, r: 61 - l, j, bc: 0, ind: None }, c)
+                (SpKey { ref_id, ori: 0, xs, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, l, r: 61 - l, j: j.into(), bc: 0, ind: None }, c)
             })
             .collect()
     };

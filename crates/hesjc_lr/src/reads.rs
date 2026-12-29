@@ -169,7 +169,7 @@ impl Reads {
                     e.all += c;
                     e.clean += if ok { c } else { 0 };
                 }
-                a.0.push(((ChainKey { ref_id: k.ref_id, strand: k.xs, j: k.j.clone(), bc: k.bc }, (k.start0() as u32, k.end0() as u32)), c));
+                a.0.push(((ChainKey { ref_id: k.ref_id, strand: k.xs, j: k.j.to_vec(), bc: k.bc }, (k.start0() as u32, k.end0() as u32)), c));
             },
             |a, b| (joined(a.0, b.0), add_juncs(a.1, b.1)),
         );
@@ -353,7 +353,7 @@ mod tests {
     use super::*;
 
     fn sp(js: u32, l: u32, c: u32) -> (SpKey, u32) {
-        (SpKey { ref_id: 0, ori: 2, xs: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l, r: 40, j: vec![(js, js + 100), (js + 150, js + 300)], bc: 0, ind: None }, c)
+        (SpKey { ref_id: 0, ori: 2, xs: 1, flags: 0, pair: 0, qual: 0, clip: 0, lclip: 0, tail: 0, l, r: 40, j: vec![(js, js + 100), (js + 150, js + 300)].into(), bc: 0, ind: None }, c)
     }
 
     #[test]

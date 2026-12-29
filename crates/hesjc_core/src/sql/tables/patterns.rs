@@ -107,7 +107,7 @@ pub(super) mod reads {
     }
 
     fn of_spliced((k, n): (SpKey, u32)) -> Read {
-        Read { start: k.start0(), end: k.end0(), marks: [k.xs, k.ori, k.flags, k.pair, k.qual], clip: (k.clip, k.lclip, k.tail), merged: k.merged(), j: k.j, n }
+        Read { start: k.start0(), end: k.end0(), marks: [k.xs, k.ori, k.flags, k.pair, k.qual], clip: (k.clip, k.lclip, k.tail), merged: k.merged(), j: k.j.to_vec(), n }
     }
     fn of_exon((k, n): (ExKey, u32)) -> Read {
         Read { start: k.start0 as i64, end: k.end0(), marks: [0, k.ori, k.flags, k.pair, k.qual], clip: (k.clip, k.lclip, k.tail), merged: k.merged(), j: Vec::new(), n }

@@ -77,7 +77,7 @@ impl Rows {
             tail: a.tail | b.tail,
             l,
             r,
-            j,
+            j: j.into(),
             bc: a.bc,
             ind: None,
         }

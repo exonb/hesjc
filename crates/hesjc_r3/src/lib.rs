@@ -439,7 +439,7 @@ pub fn sample__sjc(inp: &SampleIn) -> Result<(Sjc, Report)> {
                     b'-' => 2,
                     _ => 0,
                 };
-                let key = |flags: u8, clip: u16| SpKey { ref_id: rid as u32, ori: 0, xs, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, l, r, j: vec![(s, e)], bc: 0, ind: None };
+                let key = |flags: u8, clip: u16| SpKey { ref_id: rid as u32, ori: 0, xs, flags, pair: 0, qual: 0, clip, lclip: 0, tail: 0, l, r, j: vec![(s, e)].into(), bc: 0, ind: None };
                 match inp.level {
                     JunctionLevel::Mate => sp.push((key(0, 0), n)),
                     JunctionLevel::Fragment => {

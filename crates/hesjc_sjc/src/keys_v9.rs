@@ -87,7 +87,7 @@ pub(crate) fn splice_block(b: &[u8], n: usize, ref_id: u32, out: &mut Vec<(SpKey
         } else {
             None
         };
-        out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, lclip: 0, tail: 0, l: l[i] as u32, r: rr[i] as u32, j: j.clone(), bc: bc[i] as u32, ind }, cnt[i] as u32));
+        out.push((SpKey { ref_id, ori, xs, flags, pair, qual, clip, lclip: 0, tail: 0, l: l[i] as u32, r: rr[i] as u32, j: crate::types::Juncs::from(&j[..]), bc: bc[i] as u32, ind }, cnt[i] as u32));
     }
     Ok(())
 }
