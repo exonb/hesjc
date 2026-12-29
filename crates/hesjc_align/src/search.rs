@@ -934,6 +934,17 @@ pub static T_ENUM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// goes straight to the tolerant tier: the N matches any base (coded as A; a mismatch found at the N is
 /// no mismatch, so a placement is not preferred where the genome happens to read A).
 pub fn map_read(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]) -> MateResult {
+    map_read_on(r, an, mo, cfg, seq, None)
+}
+
+/// The encoded read (an N as A) when `map_read` seeds it, else None (more N than allowed, shorter than a window)
+pub(crate) fn seeded(cfg: &Cfg, seq: &[u8]) -> Option<Vec<u8>> {
+    let nn = seq.iter().filter(|&&b| crate::enc(b).is_none()).count();
+    (!(nn > 1 || (nn == 1 && !cfg.tol)) && seq.len() >= W).then(|| seq.iter().map(|&b| crate::enc(b).unwrap_or(0)).collect())
+}
+
+/// `map_read`, its first seeds given (`seed(r, cfg, s, false)` of the encoded read, found elsewhere: `gpu::seeds`)
+pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8], first: Option<Seeds>) -> MateResult {
     let nn = seq.iter().filter(|&&b| crate::enc(b).is_none()).count();
     let npos = seq.iter().position(|&b| crate::enc(b).is_none());
     let s: Vec<u8> = seq.iter().map(|&b| crate::enc(b).unwrap_or(0)).collect();
@@ -945,7 +956,7 @@ pub fn map_read(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]) -> MateR
         return MateResult { short: true, n, ..Default::default() };
     }
     // the seeds (anchored exact blocks) are shared by all tiers
-    let mut sd = seed(r, cfg, &s, false);
+    let mut sd = first.unwrap_or_else(|| seed(r, cfg, &s, false));
     // new microexons (exact, strict, see me_strict) are their own tier: taken only when the read has no other
     // exact explanation and no clean one-mismatch one (one mismatch is far likelier than a new canonical exon
     // that fits by chance inside an intron), before clipped tolerant explanations

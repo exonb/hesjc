@@ -22,7 +22,7 @@ pub struct Ref<'a> {
     pub(crate) cstarts: Vec<u32>,
     pub(crate) len: u32,
     /// (last barrier at or below, first above) of every position of a 64 kb bin; (1, 0): the bin holds a barrier
-    lims: Vec<(u32, u32)>,
+    pub(crate) lims: Vec<(u32, u32)>,
     /// sample variants accepted as matches: position -> bit mask of accepted read bases
     pub var: he_hash::AHashMap<u32, u8>,
     /// hit lists of costly seed windows (off until the run sets a budget)

@@ -177,12 +177,13 @@ struct Collected {
     viol: u64,
 }
 
-fn compute(r: &Ref, an: &Annot, mo: &Motif, o: &RunOpts, s: &[u8], key: &[u8], cache: &Cache) -> Fresh {
+#[allow(clippy::too_many_arguments)]
+fn compute(r: &Ref, an: &Annot, mo: &Motif, o: &RunOpts, s: &[u8], key: &[u8], cache: &Cache, pre: Option<&crate::search::Pre>) -> Fresh {
     let (m, ns, cached) = match cache.get(key) {
         Some(v) => (dec_result(v), 0, Some(*v)),
         None => {
             let t = std::time::Instant::now();
-            let m = map_read(r, an, mo, &o.cfg, s);
+            let m = crate::search::map_read_on(r, an, mo, &o.cfg, s, pre);
             (m, t.elapsed().as_nanos() as u64, None)
         }
     };
@@ -513,6 +514,12 @@ pub fn run(o: &RunOpts) -> Result<()> {
     let (map_tx, map_rx) = std::sync::mpsc::sync_channel::<Job>(2);
     let (post_tx, post_rx) = std::sync::mpsc::channel::<(Job, Vec<Fresh>)>();
     let rr = &r;
+    // the seed windows' verification on a device too, when there is one
+    let gtabs = crate::gpu::tabs(rr);
+    let gt = gtabs.as_ref();
+    if let Some(d) = he_gpu::device().filter(|_| gt.is_some()) {
+        eprintln!("[align] seed windows on {d} and the CPU");
+    }
     // bytes / count of all results ever stored (prepare estimates the memo size from them)
     let (out_bytes, out_n) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
     let (out_bytes, out_n) = (&out_bytes, &out_n);
@@ -539,8 +546,22 @@ pub fn run(o: &RunOpts) -> Result<()> {
                     let post_tx = post_tx.clone();
                     // a batch is a NORMAL-lane task: the pieces of running batches (JOIN lane) go first
                     sc.spawn_in(he_par::NORMAL, "map", move |_| {
-                        let fresh: Vec<Fresh> =
-                            job.miss.par().zip(job.mkeys.par()).map(|(&x, k)| compute(rr, an, mo, o, job.seq(x), k, cache)).collect();
+                        // with a device: the plain seed windows of the batch's new reads verified at once (device and pool side by side)
+                        let fresh: Vec<Fresh> = match gt {
+                            Some(t) => {
+                                let w = std::time::Instant::now();
+                                let seqs: Vec<Option<Vec<u8>>> = he_par::map_range(job.miss.len(), |i| {
+                                    if cache.get(&job.mkeys[i][..]).is_some() { None } else { crate::search::seeded(&o.cfg, job.seq(job.miss[i])) }
+                                });
+                                let b = crate::gpu::preseed(t, rr, &o.cfg, &seqs);
+                                st.preseed.fetch_add(w.elapsed().as_nanos() as u64, RLX);
+                                he_par::map_range(job.miss.len(), |i| {
+                                    let pre = b.plans[i].as_ref().map(|(pl, at)| crate::search::Pre { plan: pl, hits: &b.hits, at: &b.at[*at..*at + pl.len()] });
+                                    compute(rr, an, mo, o, job.seq(job.miss[i]), &job.mkeys[i], cache, pre.as_ref())
+                                })
+                            }
+                            None => job.miss.par().zip(job.mkeys.par()).map(|(&x, k)| compute(rr, an, mo, o, job.seq(x), k, cache, None)).collect(),
+                        };
                         let _ = post_tx.send((job, fresh));
                     });
                 }
@@ -773,6 +794,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
     // unmapping tens of GB of index and annotation tables is left to process exit
     std::mem::forget(an_owned);
     std::mem::forget(mo_owned);
+    drop(gtabs);
     std::mem::forget(r);
     std::mem::forget(ix);
     Ok(())
@@ -833,13 +855,15 @@ struct StageTimes {
     sink_work: std::sync::atomic::AtomicU64,
     /// inside prepare: the sample-wide dictionary
     p_dict: std::sync::atomic::AtomicU64,
+    /// mapper, summed over its batches: the seed windows verified at once (with a device)
+    preseed: std::sync::atomic::AtomicU64,
 }
 
 impl StageTimes {
     fn report(&self) {
         let s = |x: &std::sync::atomic::AtomicU64| x.load(RLX) as f64 / 1e9;
         eprintln!(
-            "[align] stages (s): pairing wait-reads {:.1} trim+keys {:.1} | prepare wait {:.1} work {:.1} wait-mapper {:.1} | mapper wait-token {:.1} | intake wait {:.1} work {:.1} | output tasks {:.1} (summed) | sink wait {:.1} work {:.1} | prepare: dict {:.1}",
+            "[align] stages (s): pairing wait-reads {:.1} trim+keys {:.1} | prepare wait {:.1} work {:.1} wait-mapper {:.1} | mapper wait-token {:.1} | intake wait {:.1} work {:.1} | output tasks {:.1} (summed) | sink wait {:.1} work {:.1} | prepare: dict {:.1} | preseed {:.1} (summed)",
             s(&self.pair_in),
             s(&self.p_trim),
             s(&self.prep_in),
@@ -851,7 +875,8 @@ impl StageTimes {
             s(&self.emit),
             s(&self.sink_in),
             s(&self.sink_work),
-            s(&self.p_dict)
+            s(&self.p_dict),
+            s(&self.preseed)
         );
     }
 }

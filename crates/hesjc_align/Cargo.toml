@@ -11,6 +11,7 @@ he_block.workspace = true
 he_ref.workspace = true
 he_hash = { workspace = true, features = ["par"] }
 he_par.workspace = true
+he_gpu.workspace = true
 he_yml.workspace = true
 he_zip.workspace = true
 he_sra.workspace = true

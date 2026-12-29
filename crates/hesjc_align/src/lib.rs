@@ -24,6 +24,7 @@ pub mod map;
 pub mod merge;
 pub mod motif;
 pub mod wmemo;
+mod gpu;
 
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -249,9 +250,25 @@ impl Index {
     }
     /// Sorted global positions where the forward 16-mer `code` is the minimizer of a valid 32-mer.
     pub fn hits(&self, code: u32) -> &[u32] {
+        let (s, e) = self.bucket(code);
+        &self.km().pos[s..e]
+    }
+    /// The range of `code`'s positions in `positions()`.
+    #[inline]
+    pub fn bucket(&self, code: u32) -> (usize, usize) {
         let k = self.km();
-        let (s, e) = he_ref::seed::bucket(k.base, k.bits, code as usize);
-        &k.pos[s..e]
+        he_ref::seed::bucket(k.base, k.bits, code as usize)
+    }
+    /// Every minimizer list back to back (`bucket` gives one).
+    pub fn positions(&self) -> &[u32] {
+        self.km().pos
+    }
+    /// The bucket tables (`he_ref::seed::bucket`: block bases, unary bucket bits) and the counted 16-mers (code, count), by code.
+    pub fn seed_tables(&self) -> (&[u32], &[u64], Vec<(u32, u32)>) {
+        let k = self.km();
+        let mut h: Vec<(u32, u32)> = k.heavy.iter().map(|(&c, &n)| (c, n)).collect();
+        h.sort_unstable();
+        (k.base, k.bits, h)
     }
     /// Start the first load of the lookup of `code` (hint only; no effect on results).
     #[inline]
