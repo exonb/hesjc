@@ -190,7 +190,8 @@ pub(crate) struct AlignArgs {
     /// annotated introns)
     #[arg(long)]
     no_loose: bool,
-    /// no trimming (default: poly(G) tails and adapters cut in memory as fastp does)
+    /// no trimming (default: poly(G) tails and adapters cut in memory as fastp does; with --solo also the template switch oligo and
+    /// the poly(A) tail)
     #[arg(long)]
     no_trim: bool,
     /// map every pair (default: pairs failing fastp's read filters are dropped, as fastp drops them: a mate with > 40 % of its
@@ -291,7 +292,7 @@ fn align(a: &AlignArgs) -> Result<()> {
         (Some(c), Some(w)) => {
             anyhow::ensure!(a.bam != "unsorted", "--solo: barcodes are settled as the records leave the sort (--bam coord)");
             anyhow::ensure!(a.reads.input()?.paired(), "--solo: read 1 (barcode, UMI) and read 2 (cDNA)");
-            Some(hesjc_align::solo::Solo::new(c, w, a.bam == "coord")?)
+            Some(hesjc_align::solo::Solo::new(c, w, a.bam == "coord", !a.no_trim)?)
         }
         _ => None,
     };

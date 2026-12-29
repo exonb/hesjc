@@ -125,26 +125,6 @@ pub fn totals(m: &Matrix) -> Vec<f64> {
     m.indptr.windows(2).map(|w| m.data[w[0]..w[1]].iter().sum()).collect()
 }
 
-/// The barcodes of cells among all barcodes, by their counts: at least a tenth of the 99th percentile of the first N, N the number of
-/// cells that agrees best with the number it gives (the order-of-magnitude rule of Cell Ranger).
-pub fn call_cells(totals: &[f64]) -> Vec<usize> {
-    let mut v: Vec<f64> = totals.iter().copied().filter(|&x| x > 0.0).collect();
-    v.sort_unstable_by(|a, b| b.total_cmp(a));
-    let cut = |n: usize| (v[n / 100] / 10.0).max(1.0);
-    let mut best = (f64::INFINITY, f64::INFINITY);
-    let mut n = 2usize;
-    while n <= v.len() {
-        let c = cut(n);
-        let got = v.partition_point(|&x| x >= c) as f64;
-        let loss = (got - n as f64).powi(2) / n as f64;
-        if loss < best.0 {
-            best = (loss, c);
-        }
-        n += (n / 50).max(1);
-    }
-    (0..totals.len()).filter(|&b| totals[b] >= best.1).collect()
-}
-
 /// The columns `keep` of a matrix.
 pub fn columns(m: &Matrix, keep: &[usize]) -> Matrix {
     let mut o = Matrix { barcodes: Vec::new(), feature_id: m.feature_id.clone(), feature_name: m.feature_name.clone(), feature_type: m.feature_type.clone(), indptr: vec![0], indices: Vec::new(), data: Vec::new() };
@@ -156,16 +136,4 @@ pub fn columns(m: &Matrix, keep: &[usize]) -> Matrix {
         o.indptr.push(o.indices.len());
     }
     o
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cells_above_background() {
-        let mut t: Vec<f64> = (0..1000).map(|i| 5000.0 + i as f64).collect();
-        t.extend((0..50_000).map(|i| 1.0 + (i % 40) as f64));
-        assert_eq!(call_cells(&t), (0..1000).collect::<Vec<_>>());
-    }
 }

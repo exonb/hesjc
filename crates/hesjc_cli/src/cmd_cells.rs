@@ -4,7 +4,7 @@ use crate::*;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::Args;
 use hesjc_cells::{atlas, prep, AssignOpts, Batch, ClusterOpts, ClusterOut, Counts, DegOpts, LabelTable, Labels, Markers};
-use hesjc_core::genecount::cells;
+use hesjc_core::genecount::{calling, cells};
 use hesjc_core::indexer::sjc::{self, LibType, Ssjc};
 
 #[derive(Args)]
@@ -17,9 +17,13 @@ pub(crate) struct CountCellsArgs {
     /// output folder: <sample>.h5, a 10x matrix (as filtered_feature_bc_matrix.h5)
     #[arg(short = 'o', long = "out")]
     out: PathBuf,
-    /// keep every barcode (default: the barcodes with the counts of cells; a scan with a barcode list keeps the list)
+    /// keep every barcode (default: the barcodes of cells, called as Cell Ranger's and STARsolo's EmptyDrops_CR does; a scan with a
+    /// barcode list keeps the list)
     #[arg(long)]
     raw: bool,
+    /// about how many cells there are, for the calling
+    #[arg(long, default_value_t = calling::EXPECT)]
+    expect_cells: usize,
     /// leave out the molecules that lie in introns only (default: they count for the gene, as in Cell Ranger 7 and later)
     #[arg(long = "exons-only")]
     exons_only: bool,
@@ -44,7 +48,7 @@ pub(crate) fn count_cells_cmd(a: &CountCellsArgs) -> Result<()> {
         let (m, t) = cells::ssjc__matrix(&db, &s, lib, !a.exons_only);
         let n = cells::totals(&m);
         // a list given to the scan names the cells already: nothing was read off it
-        let keep: Vec<usize> = if a.raw || s.meta().n_off_list > 0 { (0..n.len()).collect() } else { cells::call_cells(&n) };
+        let keep: Vec<usize> = if a.raw || s.meta().n_off_list > 0 { (0..n.len()).collect() } else { calling::call(&m, a.expect_cells) };
         let x = cells::columns(&m, &keep);
         let path = a.out.join(format!("{}.h5", s.0.sample));
         he_h5::tenx::write(&path, &x, &a.genome)?;
@@ -298,8 +302,7 @@ fn load(a: &Input, keep: Option<std::collections::HashSet<String>>) -> Result<Co
             }
             let (db, s) = (db.as_ref().unwrap(), Ssjc::of(sjc::open(Path::new(path))?, Path::new(path))?);
             let m = cells::ssjc__matrix(db, &s, cells::lib_of(db, &s.0), true).0;
-            let n = cells::totals(&m);
-            if s.meta().n_off_list > 0 { m } else { cells::columns(&m, &cells::call_cells(&n)) }
+            if s.meta().n_off_list > 0 { m } else { cells::columns(&m, &calling::call(&m, calling::EXPECT)) }
         } else {
             hesjc_cells::input::read(&name, path)?
         };

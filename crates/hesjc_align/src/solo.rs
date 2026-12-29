@@ -95,13 +95,16 @@ pub struct Solo {
     fix: OnceLock<he_hash::AHashMap<(u32, u32, u32), u32>>,
     /// the raw strings (CR CY UR UY) stay in the records
     raw: bool,
+    /// cut the oligo and the poly(A) tail of read 2
+    trim: bool,
     /// reads whose barcode was exact / corrected / neither
     seen: [AtomicU64; 3],
 }
 
 impl Solo {
-    /// `chem`: 10xv3 (UMI of 12 bases, also v3.1) or 10xv2 (10); `list`: its barcodes, one a line; `raw`: keep CR CY UR UY.
-    pub fn new(chem: &str, list: &Path, raw: bool) -> Result<Solo> {
+    /// `chem`: 10xv3 (UMI of 12 bases, also v3.1) or 10xv2 (10); `list`: its barcodes, one a line; `raw`: keep CR CY UR UY; `trim`: cut the
+    /// oligo and the poly(A) tail of read 2.
+    pub fn new(chem: &str, list: &Path, raw: bool, trim: bool) -> Result<Solo> {
         let umi = match chem {
             "10xv3" => 12,
             "10xv2" => 10,
@@ -109,7 +112,7 @@ impl Solo {
         };
         let list = List::read(list)?;
         let exact = list.codes.iter().map(|_| AtomicU32::new(0)).collect();
-        Ok(Solo { umi, list, exact, reads: AtomicU64::new(0), mols: Default::default(), fix: OnceLock::new(), raw, seen: Default::default() })
+        Ok(Solo { umi, list, exact, reads: AtomicU64::new(0), mols: Default::default(), fix: OnceLock::new(), raw, trim, seen: Default::default() })
     }
 
     /// bytes of a record's block
@@ -120,12 +123,14 @@ impl Solo {
     /// Read 1 into the block of the pair, read 2 (without oligo and poly(A) tail) in its place: a single-end read from here on.
     pub fn take(&self, p: &mut Pair) {
         let (r1, q1) = (std::mem::replace(&mut p.1, std::mem::take(&mut p.2)), std::mem::replace(&mut p.3, std::mem::take(&mut p.4)));
-        let cut = tso(&p.1);
-        if cut > 0 {
-            (p.1.drain(..cut), p.3.drain(..cut));
+        if self.trim {
+            let cut = tso(&p.1);
+            if cut > 0 {
+                (p.1.drain(..cut), p.3.drain(..cut));
+            }
+            let keep = crate::trim::poly_keep(&p.1, b'A');
+            (p.1.truncate(keep), p.3.truncate(keep));
         }
-        let keep = crate::trim::poly_keep(&p.1, b'A');
-        (p.1.truncate(keep), p.3.truncate(keep));
         let n = CB + self.umi;
         let part = |s: &[u8], a: usize, z: usize, pad: u8| -> Vec<u8> { (a..z).map(|i| s.get(i).copied().unwrap_or(pad)).collect() };
         let (cr, ur) = (part(&r1, 0, CB, b'N'), part(&r1, CB, n, b'N'));

@@ -254,7 +254,17 @@ barcodes and UMIs are corrected there (`solo.rs`: `settle`, `resolve`) and the r
 - Rules as STARsolo's `1MM_multi_Nbase_pseudocounts`, `1MM_CR`, `MultiGeneUMI_CR`.
 - A read with several places counts when only one gene lies under them (MAPQ 255, that place its primary): mitochondrial genes have nuclear copies.
 - No read is dropped by the fastp filters; the result memo is capped at 12 GB by default.
-- Checked on one 10x v3 nuclei sample against STARsolo (GeneFull, same annotation): UMIs per nucleus r = 0.99996, ratio 1.04. Genes differ more: on
-  overlapping genes `count cells` takes the one with an exon under the molecule, where STARsolo counts none; and reads of poly(A) alone, which STARsolo
-  places on genomic A runs, are gone with the tail.
-- Not checked yet: the BAM output, 10xv2.
+- `--no-trim` leaves oligo and tail on (Cell Ranger cuts both from version 4 on, STARsolo with `--clipAdapterType CellRanger4`).
+- Cells are called by `count cells` (EmptyDrops_CR, `genecount/calling.rs`), not here.
+
+Checked on one 10x v3 nuclei sample (26.7 M reads) against STARsolo (GeneFull, no trimming, same annotation), its 1562 nuclei after QC:
+
+| | trimmed | `--no-trim` |
+|---|---|---|
+| UMIs per nucleus: r, median ratio | 0.99996, 1.043 | 0.99995, 1.005 |
+| genes within 10 % | 81 % | 92 % |
+| nuclei called (of the 1562) | 2000 (1561) | 1941 |
+
+The genes left apart, read by read: reads of the oligo and poly(A) alone, which STAR places on genomic A runs (Gm57285, 24,000 UMIs); pieces of
+ribosomal RNA on one or another partial copy; genes that overlap on a strand, where `count cells` takes the one with an exon under the molecule and
+STARsolo counts none. The BAM (`--bam coord`) scanned by `scan cells` gives the same matrix. Not checked: 10xv2.

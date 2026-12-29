@@ -3,7 +3,7 @@
 //!   transcript length per gene and sample (the length offsets of the GLM);
 //! - [`simple`]: featureCounts-like, a fragment on the exons of more than one gene is dropped.
 //!
-//! - [`cells`]: molecules per gene and barcode of a `.ssjc`, as a 10x matrix.
+//! - [`cells`]: molecules per gene and barcode of a `.ssjc`, as a 10x matrix; [`calling`]: which barcodes hold cells.
 //!
 //! The first two take one sample at a time ([`em::sample_tx`], [`simple::sjcs__estcount`] on one scan), so a pipeline can stream the scans
 //! from disk and keep only the per-sample gene vectors; [`em_counts`] / [`simple_counts`] put them into a `he_deg::Counts`.
@@ -11,6 +11,7 @@ use crate::indexer::jcdb::JcDb;
 use he_deg::{Counts, Genes};
 use he_hash::StrCol;
 
+pub mod calling;
 pub mod cells;
 pub mod em;
 pub mod run;
