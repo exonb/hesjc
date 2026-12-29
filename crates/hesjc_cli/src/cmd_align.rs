@@ -72,7 +72,7 @@ pub(crate) enum AlignCmd {
 
 #[derive(Args)]
 pub(crate) struct Reads {
-    #[arg(long, required_unless_present = "sra")]
+    #[arg(long)]
     r1: Option<PathBuf>,
     /// mate 2; without it the reads are single-end
     #[arg(long)]
@@ -128,9 +128,13 @@ pub(crate) struct AlignArgs {
     annot: Option<PathBuf>,
     #[command(flatten)]
     reads: Reads,
-    /// output prefix; the sample is its file name
+    /// output prefix; the sample is its file name. With --samples a folder
     #[arg(short, long)]
     out: PathBuf,
+    /// --long: the samples of a study in one run, a CSV with the columns sample,input (several files of one: a.sra;b.sra). New introns are
+    /// judged once, by the reads of all, so none is taken in one sample and refused in another. ~150 bytes of memory an insert
+    #[arg(long, requires = "long", conflicts_with_all = ["r1", "sra"])]
+    samples: Option<PathBuf>,
     /// a 10x 3' single-cell library: read 1 is barcode and UMI, read 2 the cDNA (mapped as a single read); 10xv3 (also v3.1) or 10xv2.
     /// Writes PREFIX.ssjc (barcodes and UMIs corrected as STARsolo does) instead of the .sjc, and PREFIX.solo.csv; with --bam coord
     /// the records carry CR CY UR UY CB UB
@@ -277,16 +281,48 @@ pub(crate) fn run(cmd: AlignCmd) -> Result<()> {
     Ok(())
 }
 
+/// the samples of --samples: name, files
+fn sheet(p: &std::path::Path) -> Result<Vec<(String, Vec<PathBuf>)>> {
+    let s = std::fs::read_to_string(p).with_context(|| p.display().to_string())?;
+    let mut l = s.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|x| !x.is_empty());
+    anyhow::ensure!(l.next() == Some("sample,input"), "{}: the header is not sample,input", p.display());
+    let v = l
+        .map(|x| {
+            let (n, f) = x.split_once(',').with_context(|| format!("{}: {x}", p.display()))?;
+            anyhow::ensure!(!n.is_empty() && !n.contains(['/', '\\']), "{}: sample name {n:?}", p.display());
+            Ok((n.to_string(), f.split(';').map(|x| x.trim().into()).collect()))
+        })
+        .collect::<Result<Vec<(String, Vec<PathBuf>)>>>()?;
+    let names: std::collections::BTreeSet<&str> = v.iter().map(|x| x.0.as_str()).collect();
+    anyhow::ensure!(!v.is_empty() && names.len() == v.len(), "{}: no sample, or a name twice", p.display());
+    Ok(v)
+}
+
+/// .sra runs, or one FASTQ of single reads
+fn files(f: &[PathBuf]) -> Result<Input<'_>> {
+    match f {
+        [x] if x.extension().is_none_or(|e| e != "sra") => Ok(Input::Fastq(x, None)),
+        _ => Input::sra(f),
+    }
+}
+
 fn align(a: &AlignArgs) -> Result<()> {
     he_par::init(a.threads, None);
     if a.long {
         anyhow::ensure!(a.bam != "unsorted", "--long: --bam none or coord");
         let annot = a.annot.clone().unwrap_or_else(|| hesjc_align::tables_dir(&a.index));
+        let sheet = a.samples.as_deref().map(sheet).transpose()?;
+        let samples = match &sheet {
+            None => vec![hesjc_align::long::Sample { input: a.reads.input()?, out: a.out.clone() }],
+            Some(v) => {
+                std::fs::create_dir_all(&a.out)?;
+                v.iter().map(|(n, f)| Ok(hesjc_align::long::Sample { input: files(f)?, out: a.out.join(n) })).collect::<Result<_>>()?
+            }
+        };
         return hesjc_align::long::run(&hesjc_align::long::LongOpts {
             index: &a.index,
             annot: &annot,
-            input: a.reads.input()?,
-            out: &a.out,
+            samples,
             max_reads: a.reads.max_pairs,
             sjc: !a.no_sjc,
             bam: a.bam == "coord",

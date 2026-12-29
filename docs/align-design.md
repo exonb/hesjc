@@ -290,9 +290,14 @@ new introns judged by all reads (found.rs) -> second pass -> records.
   an annotated one is cheap: a true one 3 bases off gains a read no more than an indel costs. An intron is accepted with two reads that
   are no copies of each other (other ends), have one place and are good on either side up to the next new intron, with a GT-AG,
   GC-AG or AT-AC motif and 5 % of the reads of any intron with both ends within 30 bases. The second pass knows the accepted
-  ones and is strict on the others: the room is the intron's length, and a new intron with both ends within 30 bases of a known one of 20
-  reads or more is taken for that one with an error. Every insert near an accepted intron or with one not accepted is aligned again.
-  The price: a true site next to a strong one with less than 5 % of its reads is given to the strong one.
+  ones and is strict on the others: the room is the intron's length, and a new intron with both ends within 100 bases of a known one of 20
+  reads or more is taken for that one with an error (with 30 bases, the reads went to the next motif, 31 to 60 bases off). Aligned again is
+  every insert with an intron not accepted, or whose place, or next best place, is near an accepted one: a read of a gene may lie on its
+  processed copy as long as the introns are not known. The price: a true new site next to a strong one with less than 5 % of its reads is
+  given to the strong one. Annotated introns, and new pairings of annotated sites of a gene, are exempt.
+- **Samples together** (`--samples`): the 5 % are judged by the reads of all samples, once. Judged by sample, 52 of 380 weak introns with
+  the depth to tell were gone from some of 4 samples and kept in others, a donor of *Tnnt2* among them; judged together, 3 of 417.
+- **Short gaps**: a new intron below 50 bases is written as a deletion.
 - **Processed copies**: a place with an annotated intron has 8 points (1.5 differing bases) over one without. Before that,
   a gene and its intronless copy tied, and the reads of many ribosomal protein genes had no unique place.
 
@@ -300,13 +305,32 @@ Measured on SRR30424918 (mouse heart, cDNA-PCR, 3.18 M inserts), 18 threads, ann
 
 | | hesjc | minimap2 `-ax splice --junc-bed` |
 |---|---|---|
-| junction reads not annotated | 1.13 % | 1.10 % |
-| of these, both ends within 30 bases of annotated sites | 4,212 | 3,761 |
-| junction reads neither annotated nor in short reads (>= 3) | 1.01 % | 0.94 % |
-| annotated junction reads | 4,156,818 | 3,759,598 |
-| reads of left-out introns found | 94.9 % | 84.4 % |
-| the same, neither site known | 88.3 % | 85.6 % |
-| left-out introns found | 87.2 % | 85.1 % |
+| annotated junction reads | 4,151,512 | 3,759,598 |
+| left-out introns: reads found | 98.5 % | 94.4 % |
+| left-out introns: introns found | 92.6 % | 92.9 % |
+| junction reads not annotated | 0.93 % | 1.10 % |
+| both ends within 30 bases of annotated sites | 5,385 | 3,761 |
+| one end within 30 bases, the other far | 2,255 | 1,284 |
+| beside a strong intron, the other end 31-60 bases off | 3,004 | 1,302 |
+| not annotated, with 3 or more short reads | 5,457 | 5,783 |
+| neither annotated nor in short reads (>= 3) | 33,564 | 35,844 |
 
-It takes 170 s. The last rows leave a random 5 % of the introns out of the annotation and count how many of their reads (those of the run
-with the full annotation) come back at the same intron, for both programs. The introns not found are those of one or two reads and those next to a stronger one.
+Our column is this sample judged with the 3 others of its study; the rows of left-out introns are the sample alone. For those a random 5 % of the
+introns are left out of the annotation of both programs. Counted are the 4,529 that have 3 or more short reads of the same hearts and that both
+programs see with the full annotation; the reads are the lesser of the two full runs. The programs find as many introns; ours gives them more of
+their reads. Of all 12,148 left-out introns with 3 short reads or more, ours finds 35.6 % and minimap2 34.8 %: the depth of the long reads
+decides (39.2 % and 37.5 % with the full annotation). More samples together accept more introns (2 good reads are enough beyond 30 bases of a strong
+one), so the share not annotated is 0.85 % for the sample alone and 0.93 % with the others. The sample alone takes 100 s
+(18 threads, BAM and `.lsjc`).
+
+Half of the time of the first pass was the alignment kernel, cell by cell; it and the search for the best split now do 8 cells at once
+(AVX2, else as before), with the same result in every cell: 162 s became 100 s. Lookup and chaining were tried as a he_gpu kernel and taken out. Its
+chains were right (16,000 reads compared one by one), but an RTX 3060 took about 90 us a read, the pool of 18 threads 5 to 6 us: each
+anchor looks back at 64 others, one read of memory after the other, and a group of 64 reads waits for its slowest. A read in repeats
+(35 ms on the CPU, the mean 0.2 ms) held the device past the 2 s after which Windows resets the driver.
+
+The aligner leans on the annotation, and gives weak new sites to strong ones: both favour annotated structures. What is claimed of new or weak
+sites should hold with a second aligner. Tested on Nanopore cDNA-PCR of mouse hearts only: no PacBio, no direct RNA, no other species.
+
+The mapped share of a library is not the aligner's alone: in the 4 samples 1.4 to 10.1 % of the inserts are a piece of the 28S rRNA (its 5' end),
+hardly any of which maps, and 44 to 63 % are below 200 bases. Above 200 bases over 99.8 % map in each.

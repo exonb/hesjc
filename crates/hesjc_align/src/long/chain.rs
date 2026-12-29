@@ -22,6 +22,9 @@ pub const DEL_MAX: u32 = 30;
 /// anchors looked back at
 const BACK: usize = 64;
 
+/// chains with this share of the best one's score are aligned
+const KEEP: f32 = 0.6;
+
 /// The anchors of the read `s`, those of 16-mers stored at more than `cap` places left out; by genome position.
 fn anchors(ix: &Index, s: &[u8], cap: usize, codes: &mut Vec<u32>) -> Vec<Anchor> {
     let mut c = 0u32;
@@ -85,7 +88,13 @@ fn link(r: &Ref, v: &[Anchor], rc: bool, out: &mut Vec<Chain>) {
     let mut order: Vec<u32> = (0..v.len() as u32).collect();
     order.sort_unstable_by(|&a, &b| f[b as usize].0.total_cmp(&f[a as usize].0).then(a.cmp(&b)));
     let mut used = vec![false; v.len()];
+    // a chain scores no more than its end: below the share that is aligned no more are made, once there is one of several anchors (`chains`)
+    let min = order.first().map_or(0.0, |&e| KEEP * f[e as usize].0);
+    let mut several = false;
     for e in order {
+        if several && f[e as usize].0 < min {
+            break;
+        }
         if used[e as usize] {
             continue;
         }
@@ -96,6 +105,7 @@ fn link(r: &Ref, v: &[Anchor], rc: bool, out: &mut Vec<Chain>) {
             i = f[i as usize].1;
         }
         a.reverse();
+        several |= a.len() > 1;
         out.push(Chain { rc, score: f[e as usize].0 - if i == u32::MAX { 0.0 } else { f[i as usize].0 }, a });
     }
 }
@@ -121,7 +131,7 @@ pub fn chains(r: &Ref, q: [&[u8]; 2], codes: &mut Vec<u32>) -> (Vec<Chain>, bool
     }
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     // a processed copy has no introns to pay for and no anchors lost to junctions: the base-level score decides between them
-    let min = out.first().map_or(0.0, |c| 0.6 * c.score);
+    let min = out.first().map_or(0.0, |c| KEEP * c.score);
     out.retain(|c| c.score >= min);
     let more = out.get(most).is_some_and(|c| c.score >= 0.9 * out[0].score);
     out.truncate(most);

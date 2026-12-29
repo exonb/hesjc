@@ -11,7 +11,6 @@
 //! The two strands of the transcript are scored apart over the whole read (a donor of one is no donor of the other) and the
 //! better one, with what the read's own ends say, gives the junctions.
 use super::chain::{Chain, DEL_MAX};
-use super::found::NEAR;
 use super::dp::{Dp, EXT, MAT, MIS, NEG, OPEN, Ops, push};
 use crate::K;
 use crate::bam::{OP_D, OP_I, OP_M, OP_N};
@@ -30,6 +29,9 @@ const FAR: f32 = 1.5;
 /// Second pass: a new intron with both ends by those of a known one that has the reads, and not accepted beside it, is that one with an
 /// error at the junction.
 const SHIFTED: i32 = -60;
+/// How near both ends have to be for that. Wider than the 30 bases of `found::accept`: a read kept from a site 20 bases off
+/// would go to the next motif, 40 bases off. One that two reads show is accepted and so known.
+const BESIDE: u32 = 100;
 /// a new exon without an anchor is looked for in introns up to this long
 const SCAN: u32 = 20_000;
 /// an annotated exon passed without an anchor
@@ -39,6 +41,8 @@ const JUMP: i32 = 8;
 /// the transcript's strand as the read's primers and tail give it
 const PRIOR: i32 = 6;
 const INTRON_MIN: u32 = 20;
+/// a new one shorter than this is bases the read lacks: a deletion
+const INTRON_NEW: u32 = 50;
 /// longest end aligned in full against the exons past it
 const TAIL: usize = 150;
 
@@ -76,10 +80,36 @@ pub struct Work {
     u: Vec<u8>,
 }
 
+thread_local!(static SPARE: std::cell::RefCell<Vec<Dp>> = const { std::cell::RefCell::new(vec![]) });
+/// A `Dp` of this thread's, given back when dropped: `tail` needs one per intron it has gone through.
+struct Spare(Dp);
+
+impl Spare {
+    fn take() -> Self {
+        Spare(SPARE.with_borrow_mut(|v| v.pop()).unwrap_or_default())
+    }
+}
+impl std::ops::Deref for Spare {
+    type Target = Dp;
+    fn deref(&self) -> &Dp {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Spare {
+    fn deref_mut(&mut self) -> &mut Dp {
+        &mut self.0
+    }
+}
+impl Drop for Spare {
+    fn drop(&mut self) {
+        SPARE.with_borrow_mut(|v| v.push(std::mem::take(&mut self.0)))
+    }
+}
+
 /// a strong intron has both ends by those of e..z
 fn shifted(v: &[(u32, u32)], e: u32, z: u32) -> bool {
-    let i = v.partition_point(|x| x.0 + NEAR < e);
-    v[i..].iter().take_while(|x| x.0 <= e + NEAR).any(|x| x.1.abs_diff(z) <= NEAR)
+    let i = v.partition_point(|x| x.0 + BESIDE < e);
+    v[i..].iter().take_while(|x| x.0 <= e + BESIDE).any(|x| x.1.abs_diff(z) <= BESIDE)
 }
 
 /// what a new intron found in a room of n bases costs beside its sites
@@ -199,7 +229,8 @@ impl<'a> Cx<'a> {
         w.r.fill(&qr, &w.u, -(bw as isize), bw as isize, None, i32::MAX / 4);
         // best cell of each row with its site, per strand: read bases used -> (score, genome bases used)
         let ends = |d: &Dp, cost: &[[i32; 2]], s: usize| -> Vec<(i32, usize)> {
-            (0..=n).map(|i| d.cols(i).map(|j| (d.get(i, j) + cost[j][s], j)).max_by_key(|x| (x.0, std::cmp::Reverse(x.1))).unwrap_or((NEG, 0))).collect()
+            let cost: Vec<i32> = cost.iter().map(|c| c[s]).collect();
+            (0..=n).map(|i| d.best_col(i, &cost).unwrap_or((NEG, 0))).collect()
         };
         let don: Vec<[i32; 2]> = (0..=w.t.len()).map(|j| self.site(ge + j as u32, true)).collect();
         let acc: Vec<[i32; 2]> = (0..=w.u.len()).map(|j| self.site(gs - j as u32, false)).collect();
@@ -395,7 +426,7 @@ impl<'a> Cx<'a> {
     /// `init[i]` after i bases: best score, ops outwards, the row of entry.
     fn tail(&self, q: &[u8], g: u32, fwd: bool, strand: Option<u8>, init: &[i32], depth: usize) -> (i32, Ops, usize) {
         let n = q.len();
-        let (mut d, mut t) = (Dp::default(), vec![]);
+        let (mut d, mut t) = (Spare::take(), vec![]);
         self.bases(g, n + 8 + n / 8, fwd, &mut t);
         // a band beside the rows where entering is worth something
         let (max, bw) = (init.iter().max().unwrap() - 24, (8 + n / 8) as isize);
@@ -594,6 +625,15 @@ impl<'a> Cx<'a> {
         let used = |o: &Ops, f: &[u32]| o.iter().filter(|x| f.contains(&x.0)).map(|x| x.1).sum::<u32>();
         let g = ga - used(&ol, &[OP_M, OP_D, OP_N]);
         let clip = [a - used(&ol, &[OP_M, OP_I]) as usize, q.len() - z - used(&or, &[OP_M, OP_I]) as usize];
+        let mut p = g;
+        for x in o.iter_mut() {
+            let e = p;
+            p += if x.0 == OP_I { 0 } else { x.1 };
+            if x.0 == OP_N && x.1 < INTRON_NEW && !self.an.is_known(e, p) {
+                x.0 = OP_D;
+            }
+        }
+        let strand = if o.iter().any(|x| x.0 == OP_N) { strand } else { own };
         // an unspliced chain may still have found the strand by a junction at its end
         let strand = strand.or_else(|| self.strand_of(g, &o));
         let mut p = g;

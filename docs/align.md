@@ -83,6 +83,7 @@ than 15 are dropped. Read names keep their first word.
 ```bash
 hesjc align --long --index idx --sra run.sra -o long/a                # long/a.lsjc, a.summary.csv, a.trim.csv
 hesjc align --long --index idx --r1 a.fq.gz -o long/a --bam coord     # also the BAM
+hesjc align --long --index idx --samples study.csv -o long            # the samples of a study: long/NAME.lsjc ...
 hesjc fq --long --sra run.sra --o1 a.fq.gz                            # the inserts only, for other aligners
 ```
 
@@ -97,7 +98,13 @@ annotated introns by orientation: the two orientations should agree.
 Two passes: the first finds the introns, those that several reads bear out are then known, and the reads near them are aligned again.
 The input is read twice, so it has to be a file. A read that fits a gene and its processed (intronless) copy equally well is the gene's. A read
 with several places as good is kept, with `NH` above 1 and MAPQ 0 (`multi` in the `.lsjc`); most such reads are short pieces, so the summary
-also has the share of unique reads among inserts of 200 bases on.
+also has the share of unique reads among inserts of 200 bases on. `PREFIX.length.csv` has inserts, mapped, unique and spliced ones by length: samples with
+many short pieces have less depth than their number of reads says.
+
+Samples to be compared belong in one run (`--samples`, a CSV with the columns `sample,input`, several files of a sample joined by `;`). A weak
+splice site beside a strong one counts as an error of the strong one below 5 % of its reads; judged sample by sample it could be kept
+in one and not in another, which reads as a difference in splicing. In one run the reads of all samples decide, once. Annotated introns, and new
+pairings of annotated sites of a gene, are never given to a stronger neighbour.
 
 Do not give such reads to `minimap2 -uf` as they come: half of them are antisense, and their junctions are then lost.
 
