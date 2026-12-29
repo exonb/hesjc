@@ -78,6 +78,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "he_align"
+version = "0.1.0"
+
+[[package]]
 name = "he_bin"
 version = "0.1.0"
 dependencies = [
@@ -149,6 +153,19 @@ version = "0.1.0"
 dependencies = [
  "he_rec",
 ]
+
+[[package]]
+name = "he_gpu"
+version = "0.1.0"
+dependencies = [
+ "he_align",
+ "he_gpu_macro",
+ "he_par",
+]
+
+[[package]]
+name = "he_gpu_macro"
+version = "0.1.0"
 
 [[package]]
 name = "he_gtf"
@@ -368,6 +385,7 @@ name = "hesjc_cells"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "he_gpu",
  "he_h5",
  "he_nbglm",
  "he_par",

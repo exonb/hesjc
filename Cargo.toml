@@ -20,6 +20,7 @@ hesjc_bam = { path = "crates/hesjc_bam" }
 he_hash = { path = "../hetools/crates/he_hash" }
 he_flow = { path = "../hetools/crates/he_flow" }
 he_par = { path = "../hetools/crates/he_par" }
+he_gpu = { path = "../hetools/crates/he_gpu" }
 he_zip = { path = "../hetools/crates/he_zip" }
 he_h5 = { path = "../hetools/crates/he_h5" }
 he_nbglm = { path = "../hetools/crates/he_nbglm" }

@@ -333,11 +333,21 @@ pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>
     // the patterns of every locus, with their observations in every sample: the loci in shards by id, each shard reading the samples
     // in their order (the sums as one pass makes them)
     let shards = he_par::width().max(1) * 4;
+    // every sample's entries by shard, in the map's order (one pass over each map, not one per shard)
+    type Ent<'m> = (&'m (u32, Vec<u32>, bool), &'m (f32, f64));
+    let by_shard: Vec<Vec<Vec<Ent<'_>>>> = he_par::map_range(per_sample.len(), |si| {
+        let m = &per_sample[si];
+        let mut v: Vec<Vec<Ent<'_>>> = vec![Vec::new(); shards];
+        for x in m.iter() {
+            v[x.0 .0 as usize % shards].push(x);
+        }
+        v
+    });
     let parts: Vec<Vec<(u32, Vec<Pattern>)>> = he_par::map_range(shards, |sh| {
         let mut pats: AHashMap<u32, Vec<Pattern>> = AHashMap::new();
         let mut at: AHashMap<(u32, &[u32], bool), usize> = AHashMap::new();
-        for (si, m) in per_sample.iter().enumerate() {
-            for ((l, feats, merged), &(v, mid)) in m.iter().filter(|x| x.0 .0 as usize % shards == sh) {
+        for (si, m) in by_shard.iter().enumerate() {
+            for &((l, feats, merged), &(v, mid)) in &m[sh] {
                 let ps = pats.entry(*l).or_default();
                 let k = *at.entry((*l, feats.as_slice(), *merged)).or_insert_with(|| {
                     ps.push(Pattern { feats: feats.clone(), merged: *merged, counts: vec![0.0; ns], mid: 0.0 });
@@ -349,6 +359,7 @@ pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>
         }
         pats.into_iter().collect()
     });
+    drop(by_shard);
     drop(per_sample);
     for (l, ps) in parts.into_iter().flatten() {
         loci[l as usize].patterns.extend(ps);

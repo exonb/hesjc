@@ -1,7 +1,7 @@
 //! UMAP layout (McInnes et al. 2018) of the fuzzy graph: gradient steps with edge sampling in proportion to the
 //! weights and negative sampling. Each epoch computes every node's move in parallel from the positions at the start
 //! of the epoch and applies them together (as GPU implementations do); negative samples come from a hash of
-//! (seed, epoch, edge), so a seed gives the same picture for any number of threads. Starts from given coordinates
+//! (seed, epoch, edge), so a seed gives the same picture for any number of threads, with or without a GPU (he_gpu). Starts from given coordinates
 //! (the first two principal components; umap-learn defaults to a spectral start).
 
 use crate::types::Graph;
@@ -59,8 +59,8 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The move of node i in one epoch: attraction along its fired edges, repulsion from their negative samples (in f32;
-/// the GPU and the pool can differ in the last bits of a division, so layouts agree to the eye, not to the bit).
+/// The move of node i in one epoch: attraction along its fired edges, repulsion from their negative samples (f32, the
+/// same bits on the GPU and the pool).
 #[he_gpu::kernel(cost = 1 + (indptr[i as usize + 1] - indptr[i as usize]) as u64 * 4, min = 1 << 16)]
 fn step(i: Col<u32>, y: Tab<f32>, indptr: Tab<u32>, nbr: Tab<u32>, fire: Tab<u32>, a: f32, b: f32, alpha: f32, seed: u64, epoch: u32, n: u32, out: Out<[f32; 2]>) {
     fn mix(z0: u64) -> u64 {
