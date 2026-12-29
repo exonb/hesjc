@@ -29,6 +29,39 @@ pub(crate) struct Site {
     pub(crate) next: [u8; 2],
 }
 
+/// The 4-base keys (as in `Keyed`) a gene's sites can take a read on from, a bit each: intron ends by the read's bases after the
+/// junction, intron starts by those before it. A read whose key is not here fits no site of the gene up to its next possible
+/// junction, the end of the read or a clip (8 bases), so nothing is looked up: that settles most motif positions of a block
+/// with one bit. (Not for a mismatch inside the key, sample variants, or fewer than 4 read bases.)
+#[repr(align(64))]
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Keys {
+    pub(crate) r: [u64; 4],
+    pub(crate) l: [u64; 4],
+}
+
+#[inline]
+pub(crate) fn key_in(m: &[u64; 4], key: u8) -> bool {
+    (m[key as usize >> 6] >> (key & 63)) & 1 == 1
+}
+
+impl Site {
+    /// add the keys that agree with the site on the bases a continuation needs: those up to its next possible junction, at most
+    /// 4 (`first`: the key's first base is the one next to the junction)
+    fn keys(&self, key: u8, first: bool, m: &mut [u64; 4]) {
+        let k = self.next[0].min(self.next[1]).min(4) as u32;
+        // the match cannot pass the end of the contig or an N
+        if (self.valid as u32) < k {
+            return;
+        }
+        let free = 2 * (4 - k);
+        for x in 0..1u32 << free {
+            let y = if first { (key as u32 >> free << free) | x } else { (key as u32 & ((1 << (2 * k)) - 1)) | (x << (2 * k)) };
+            m[y as usize >> 6] |= 1 << (y & 63);
+        }
+    }
+}
+
 /// One side's sites of a gene for lookup by the 4 read bases next to the junction: first those examined whatever the bases
 /// (fewer than 4 valid ones, or a continuation within them), by position, then the others by (key, position).
 #[derive(Default, Clone)]
@@ -45,6 +78,9 @@ pub(crate) struct Runs<'a> {
     n: usize,
 }
 impl<'a> Runs<'a> {
+    pub(crate) fn none() -> Self {
+        Runs { r: [&[]; 14], n: 0 }
+    }
     fn push(&mut self, s: &'a [Site]) {
         if !s.is_empty() {
             self.r[self.n] = s;
@@ -70,7 +106,7 @@ impl Keyed {
     /// The sites at lo <= p < hi to examine for a read with the 4 bases `key` next to the junction; with `near`, also those whose
     /// key differs from it in one base (a mismatch inside the key).
     pub(crate) fn runs(&self, key: u8, near: bool, lo: u32, hi: u32) -> Runs<'_> {
-        let mut out = Runs { r: [&[]; 14], n: 0 };
+        let mut out = Runs::none();
         let (a, t) = self.v.split_at(self.always);
         let i = a.partition_point(|s| s.p < lo);
         out.push(&a[i..i + a[i..].partition_point(|s| s.p < hi)]);
@@ -90,7 +126,7 @@ impl Keyed {
     }
     /// All sites; the caller checks the positions.
     pub(crate) fn all(&self) -> Runs<'_> {
-        let mut out = Runs { r: [&[]; 14], n: 0 };
+        let mut out = Runs::none();
         out.push(&self.v);
         out
     }
@@ -149,18 +185,28 @@ impl SiteTab {
     }
 }
 
+/// a gene's span as the bins hold it, with its strand: what a block over it needs without a look at the gene itself
+#[derive(Clone, Copy)]
+pub(crate) struct Span {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+    pub(crate) gene: u32,
+    pub(crate) plus: bool,
+}
+
 pub struct Annot {
     pub genes: Vec<Gene>,
     /// intron starts / intron ends of all genes
     pub(crate) lsites: SiteTab,
     pub(crate) rsites: SiteTab,
     pub(crate) sites: Vec<Sites>,
+    /// per gene, the keys of its sites
+    pub(crate) keys: Vec<Keys>,
     pub(crate) introns: he_hash::AHashSet<u64>,
     pub(crate) inlocus: Vec<u64>,
-    /// genes overlapping each 64 kb bin, in descending gspan order: gbin[gboff[b]..gboff[b+1]], as
-    /// (start, end, gene)
+    /// genes overlapping each 64 kb bin, in descending gspan order: gbin[gboff[b]..gboff[b+1]]
     pub(crate) gboff: Vec<u32>,
-    pub(crate) gbin: Vec<(u32, u32, u32)>,
+    pub(crate) gbin: Vec<Span>,
     /// merged annotated exons of each gene (empty without transcripts.tsv)
     pub(crate) gene_ex: Vec<Vec<(u32, u32)>>,
 }
@@ -215,6 +261,7 @@ impl Annot {
             ensure!(g.start <= p && p < g.end, "intron site {p} outside the span of gene {}", g.id);
         }
         // the lookup tables with their continuation offsets
+        let mut keys = vec![Keys::default(); ng];
         for (gi, st) in sites.iter_mut().enumerate() {
             let plus = genes[gi].plus;
             let next_r = |a: u32, plus: bool| {
@@ -236,8 +283,10 @@ impl Annot {
                 k.unwrap_or(255) as u8
             };
             let site = |p: u32, (code, valid): (u32, u8), next: [u8; 2]| Site { p, code, valid, next };
-            let rk = st.r.iter().map(|&a| site(a, r.code_after(a), [plus, !plus].map(|x| next_r(a, x)))).collect();
-            let lk = st.l.iter().map(|&e| site(e, r.code_before(e), [plus, !plus].map(|x| next_l(e, x)))).collect();
+            let rk: Vec<Site> = st.r.iter().map(|&a| site(a, r.code_after(a), [plus, !plus].map(|x| next_r(a, x)))).collect();
+            let lk: Vec<Site> = st.l.iter().map(|&e| site(e, r.code_before(e), [plus, !plus].map(|x| next_l(e, x)))).collect();
+            rk.iter().for_each(|s| s.keys((s.code >> 24) as u8, true, &mut keys[gi].r));
+            lk.iter().for_each(|s| s.keys(s.code as u8, false, &mut keys[gi].l));
             (st.rk, st.lk) = (Keyed::new(rk, 24), Keyed::new(lk, 0));
         }
         let mut gspan: Vec<(u32, u32, u32)> = genes.iter().enumerate().map(|(i, g)| (g.start, g.end, i as u32)).collect();
@@ -256,7 +305,10 @@ impl Annot {
         let mut gbin = vec![];
         for v in &per {
             gboff.push(gbin.len() as u32);
-            gbin.extend(v.iter().map(|&rk| gspan[rk as usize]));
+            gbin.extend(v.iter().map(|&rk| {
+                let (start, end, gene) = gspan[rk as usize];
+                Span { start, end, gene, plus: genes[gene as usize].plus }
+            }));
         }
         gboff.push(gbin.len() as u32);
         drop(per);
@@ -295,7 +347,7 @@ impl Annot {
         } else {
             eprintln!("[align] {} missing (rerun `hesjc align annot`): microexons are not checked against annotated exons", tp.display());
         }
-        Ok(Annot { genes, lsites, rsites, sites, introns, inlocus, gboff, gbin, gene_ex })
+        Ok(Annot { genes, lsites, rsites, sites, keys, introns, inlocus, gboff, gbin, gene_ex })
     }
     /// does a gene span hold p (a diagonal may point past the end of the genome: no)
     pub fn in_locus(&self, p: u32) -> bool {
@@ -327,29 +379,26 @@ impl Annot {
     pub(crate) fn genes_at(&self, p: u32, out: &mut Vec<u32>) {
         out.clear();
         let b = (p >> GBIN) as usize;
-        for &(s, e, gi) in &self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize] {
-            if s <= p && p < e {
-                out.push(gi);
-            }
-        }
+        out.extend(self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize].iter().filter(|g| g.start <= p && p < g.end).map(|g| g.gene));
     }
-    /// The genes whose span overlaps lo..=hi (less than a bin apart), as (start, end, gene), in the order of `genes_at`.
-    pub(crate) fn genes_over(&self, lo: u32, hi: u32) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+    /// the genes of the bins of lo..=hi (a gene of several bins again in each)
+    #[inline]
+    pub(crate) fn bins(&self, lo: u32, hi: u32) -> &[Span] {
+        &self.gbin[self.gboff[(lo >> GBIN) as usize] as usize..self.gboff[(hi >> GBIN) as usize + 1] as usize]
+    }
+    /// The genes whose span overlaps lo..=hi (less than a bin apart), in the order of `genes_at`.
+    pub(crate) fn genes_over(&self, lo: u32, hi: u32) -> impl Iterator<Item = &Span> + '_ {
         let bin = |b: u32| &self.gbin[self.gboff[b as usize] as usize..self.gboff[b as usize + 1] as usize];
         let (b0, b1) = (lo >> GBIN, hi >> GBIN);
         debug_assert!(b1 <= b0 + 1);
         // those that start in the second bin come first: the bins are in descending order of the start
         let second = if b1 > b0 { bin(b1) } else { &[] };
-        second.iter().filter(move |g| g.0 >> GBIN == b1).chain(bin(b0)).copied().filter(move |g| g.0 <= hi && lo < g.1)
+        second.iter().filter(move |g| g.start >> GBIN == b1).chain(bin(b0)).filter(move |g| g.start <= hi && lo < g.end)
     }
     /// append genes whose span overlaps [s, e)
     pub(crate) fn genes_overlapping(&self, s: u32, e: u32, out: &mut Vec<u32>) {
         for b in (s >> GBIN) as usize..=((e - 1) >> GBIN) as usize {
-            for &(gs, ge, gi) in &self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize] {
-                if gs < e && s < ge {
-                    out.push(gi);
-                }
-            }
+            out.extend(self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize].iter().filter(|g| g.start < e && s < g.end).map(|g| g.gene));
         }
     }
     /// does [s, e) overlap an annotated exon of gene gi

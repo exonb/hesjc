@@ -251,8 +251,19 @@ impl Ctx<'_> {
         }
         self.r.has_motif(lo, hi, false, plus)
     }
+    /// can an annotated site of gene gi take the read on after a junction at q (`Keys`; true when the keys do not tell)
+    #[inline]
+    fn key_r(&self, gi: u32, q: usize) -> bool {
+        self.s.len() - q < 4 || key_in(&self.an.keys[gi as usize].r, (self.fc[q] >> 24) as u8) || !self.r.var.is_empty()
+    }
+    /// ... before a junction at q
+    #[inline]
+    fn key_l(&self, gi: u32, q: usize) -> bool {
+        q < 4 || key_in(&self.an.keys[gi as usize].l, self.bc[q] as u8) || !self.r.var.is_empty()
+    }
     /// The novel sites (motif: donors or acceptors) at genome lo..=hi of a block on diagonal d, for `gene` or every gene there,
-    /// after the annotated ones of the same stretch, which `out` holds.
+    /// after the annotated ones of the same stretch, which `out` holds: those something may follow (an annotated site by its
+    /// key, or for a donor another seeded block further on in the gene).
     fn novel_sites(&mut self, d: i64, gene: Option<u32>, lo: u32, hi: u32, donor: bool, out: &mut Vec<Target>) {
         let an = self.an;
         let mut gs = std::mem::take(&mut self.gbuf);
@@ -262,19 +273,59 @@ impl Ctx<'_> {
                 let g = &an.genes[gi as usize];
                 gs.push((g.start, g.end, gi, self.mplus(gi)));
             }
-            None => gs.extend(an.genes_over(lo, hi).map(|(s, e, gi)| (s, e, gi, self.mplus(gi)))),
+            None => gs.extend(an.genes_over(lo, hi).map(|g| (g.start, g.end, g.gene, g.plus != self.cfg.decoy))),
         }
         let known = out.len();
+        // the next seeded block an intron away
+        let next = if donor { self.mems.get(self.mems.partition_point(|m| m.0.0 < d + MIN_INTRON as i64)).map(|m| m.0.0) } else { None };
         if !gs.is_empty() {
             self.r.motifs(lo, hi, donor, |p, plus| {
                 for &(s, e, gi, x) in &gs {
-                    if x == plus && s <= p && p < e && !out[..known].iter().any(|t| t.1 == p && t.2 == gi) {
-                        out.push(((p as i64 - d) as usize, p, gi, false));
+                    let q = (p as i64 - d) as usize;
+                    if x == plus
+                        && s <= p
+                        && p < e
+                        && if donor { self.key_r(gi, q) || next.is_some_and(|d2| d2 + (q as i64) < e as i64) } else { self.key_l(gi, q) }
+                        && !out[..known].iter().any(|t| t.1 == p && t.2 == gi)
+                    {
+                        out.push((q, p, gi, false));
                     }
                 }
             });
         }
         self.gbuf = gs;
+    }
+    /// Is it certain that no junction at read positions from..=to of a block on diagonal d leads anywhere (to its right: a donor;
+    /// else to its left: an acceptor), so that `right` / `left` of an exact block that ends inside the read would give nothing?
+    /// Of the hundreds of blocks of a repeat read nearly all are, and this tells it for five in six of them from the genes'
+    /// spans, the block's own bases and a key bit per motif, at a fifth of the enumeration's cost. False: to be enumerated.
+    fn stuck(&self, d: i64, from: usize, to: usize, right: bool) -> bool {
+        if from > to {
+            return true;
+        }
+        let an = self.an;
+        let (lo, hi) = ((d + from as i64) as u32, (d + to as i64) as u32);
+        if !an.locus_any(lo, hi) {
+            return true;
+        }
+        if (if right { &an.lsites } else { &an.rsites }).from(lo).first().is_some_and(|x| x.0 <= hi) {
+            return false;
+        }
+        let genes = an.bins(lo, hi);
+        // the read's next seeded block an intron away
+        let next = if right { self.mems.get(self.mems.partition_point(|m| m.0.0 < d + MIN_INTRON as i64)).map_or(i64::MAX, |m| m.0.0) } else { i64::MAX };
+        let mut open = false;
+        self.r.motifs(lo, hi, right, |p, plus| {
+            let q = (p as i64 - d) as usize;
+            open = open
+                || genes.iter().any(|g| {
+                    (g.plus != self.cfg.decoy) == plus
+                        && g.start <= p
+                        && p < g.end
+                        && if right { self.key_r(g.gene, q) || next.saturating_add(q as i64) < g.end as i64 } else { self.key_l(g.gene, q) }
+                });
+        });
+        !open
     }
     pub(crate) fn prefix(&self, q: usize) -> (u32, usize) {
         let pl = SK.min(self.s.len() - q);
@@ -490,8 +541,16 @@ impl Ctx<'_> {
             // both sites annotated in the tolerant tier: the mismatch may sit in the key (`near_r`), its 12 neighbours are keys too
             let lax = b2 > 0 && ann;
             let from = e + MIN_INTRON;
-            let cand = if n - q < 4 { st.rk.all() } else { st.rk.runs((self.fc[q] >> 24) as u8, lax, from, u32::MAX) };
-            if self.bump(cand.len()) {
+            let (cand, work) = if n - q < 4 {
+                (st.rk.all(), st.r.len() - st.r.partition_point(|&a| a < from))
+            } else if !lax && !self.key_r(gi, q) {
+                (Runs::none(), 0)
+            } else {
+                let c = st.rk.runs((self.fc[q] >> 24) as u8, lax, from, u32::MAX);
+                let work = c.len();
+                (c, work)
+            };
+            if self.bump(work) {
                 return out;
             }
             let mut kept = self.kbufs.pop().unwrap_or_default();
@@ -716,8 +775,16 @@ impl Ctx<'_> {
             let lax = b2 > 0 && ann;
             // intron starts below `to`
             let to = (a + 1).saturating_sub(MIN_INTRON);
-            let cand = if q < 4 { st.lk.all() } else { st.lk.runs((self.bc[q] & 0xFF) as u8, lax, 0, to) };
-            if self.bump(cand.len()) {
+            let (cand, work) = if q < 4 {
+                (st.lk.all(), st.l.partition_point(|&e| e < to))
+            } else if !lax && !self.key_l(gi, q) {
+                (Runs::none(), 0)
+            } else {
+                let c = st.lk.runs((self.bc[q] & 0xFF) as u8, lax, 0, to);
+                let work = c.len();
+                (c, work)
+            };
+            if self.bump(work) {
                 return out;
             }
             let mut kept = self.kbufs.pop().unwrap_or_default();
@@ -1407,7 +1474,11 @@ fn win_hits(r: &Ref, s: &[u8], w: usize, m: usize, h: &[u32], max: usize, out: &
     // an equal genome 32-mer has its minimizer at the same offset
     let o = (m - w) as u32;
     let rw = pack(&s[w..w + W]);
-    for &x in h {
+    for (i, &x) in h.iter().enumerate() {
+        // each candidate is a random place of the genome
+        if let Some(&y) = h.get(i + 24) {
+            r.ix.prefetch_word(y as usize);
+        }
         if x >= o {
             let g = x - o;
             if r.ix.word(g as usize) == rw && r.fwd_limit(g) >= g + W as u32 {
@@ -1484,8 +1555,9 @@ pub(crate) fn seed(r: &Ref, cfg: &Cfg, s: &[u8], dense: bool) -> Seeds {
     let mut hits: Vec<u32> = vec![];
     for (si, s) in [s, &rcs[..]].into_iter().enumerate() {
         let mems = &mut out[si];
-        // diagonal -> (left end, right end, index in mems) of its blocks
-        let mut bydiag: he_hash::AHashMap<i64, Vec<(usize, usize, u32)>> = Default::default();
+        // the blocks a later window may still lie in, by diagonal: (diagonal, right end, index in mems). A window's hits ascend,
+        // so do their diagonals, and the two lists are merged (a repeat read has up to max_hits hits in every window)
+        let (mut act, mut next): (Vec<(i64, usize, u32)>, Vec<(i64, usize, u32)>) = (vec![], vec![]);
         for (wi, &w) in wins.iter().enumerate() {
             hits.clear();
             let fc = &strands[si].0;
@@ -1516,26 +1588,39 @@ pub(crate) fn seed(r: &Ref, cfg: &Cfg, s: &[u8], dense: bool) -> Seeds {
                 repeat_skipped = true;
                 continue;
             }
+            debug_assert!(hits.is_sorted());
+            next.clear();
+            let mut old = act.iter().copied().peekable();
             for &h in &hits {
                 let d = h as i64 - w as i64;
-                // a block already found on this diagonal covering the window: only widen its window range
-                match bydiag.get(&d).and_then(|v| v.iter().find(|x| x.0 <= w && w + W <= x.1)) {
-                    Some(&(_, _, i)) => {
-                        let e = &mut mems[i as usize].1;
+                while let Some(x) = old.next_if(|x| x.0 < d) {
+                    next.push(x);
+                }
+                // a block already found on this diagonal covering the window (it holds an earlier one, so it starts before it):
+                // only widen its window range
+                match old.next_if(|x| x.0 == d) {
+                    Some(x) if w + W <= x.1 => {
+                        let e = &mut mems[x.2 as usize].1;
                         e.1 = e.1.max(w);
                         e.2 = e.2.min(w + W);
+                        next.push(x);
                     }
-                    None => {
+                    _ => {
                         let rl = w - r.bwd(s, w, h);
                         let rr = w + W + r.fwd(s, w + W, h + W as u32);
-                        bydiag.entry(d).or_default().push((rl, rr, mems.len() as u32));
+                        next.push((d, rr, mems.len() as u32));
                         mems.push(((d, rl), (rr, w, w + W)));
                     }
                 }
             }
+            next.extend(old);
+            // later windows end past this one
+            next.retain(|x| x.1 > w + W);
+            std::mem::swap(&mut act, &mut next);
         }
         // a block is found once (the maximal exact block holding a window), so the keys are distinct
-        mems.sort_unstable_by_key(|x| x.0);
+        // (each window's new ones ascend: a sort that merges runs)
+        mems.sort_by_key(|x| x.0);
     }
     T_SEED.fetch_add(t_seed.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     Seeds { rcs, strands, mems: out, repeat_skipped }
@@ -1575,18 +1660,40 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
         // splice, an annotated intron outscores any contiguous copy), then longer blocks. In genome order
         // the cap was reached on pseudogene copies of the first contigs (Gapdh's own placement on chr6
         // never enumerated).
-        let mut order: Vec<(bool, std::cmp::Reverse<usize>, usize)> =
-            mems.iter().enumerate().map(|(i, &((d, rl), (rr, _, _)))| (!an.in_locus((d + rl as i64) as u32), std::cmp::Reverse(rr - rl), i)).collect();
-        order.sort_unstable();
+        // Exact tier: `stuck` settles most blocks before that. One that ends inside the read needs a junction there; one side of
+        // it (or of a whole placement) where nothing leads on is that end of the read alone.
         let mut cx = Ctx { r, an, mo, cfg, s, fc, bc, work: 0, overflow: false, gbuf: vec![], ubufs: vec![], kbufs: vec![], tbufs: vec![], tier, maxclip: n - min_map, mems, short };
-        for &(_, _, i) in &order {
-            let ((d, rl), (rr, max_start, min_end)) = mems[i];
-            if capped && ((rl == 0 && rr == n) || !an.in_locus((d + rl as i64) as u32)) {
+        let mut order: Vec<(bool, std::cmp::Reverse<usize>, usize, [bool; 2])> = vec![];
+        for (i, &((d, rl), (rr, max_start, min_end))) in mems.iter().enumerate() {
+            let outside = !an.in_locus((d + rl as i64) as u32);
+            if capped && ((rl == 0 && rr == n) || outside) {
                 continue;
             }
+            let mut ends = [false; 2];
+            if !tier {
+                ends[0] = cx.stuck(d, rl.max(1), max_start, false);
+                if ends[0] && rl > 0 {
+                    continue;
+                }
+                ends[1] = cx.stuck(d, min_end, rr.min(n - 1), true);
+                if ends[1] && rr < n {
+                    continue;
+                }
+            }
+            order.push((outside, std::cmp::Reverse(rr - rl), i, ends));
+        }
+        order.sort_unstable();
+        for &(_, _, i, ends) in &order {
+            let ((d, rl), (rr, max_start, min_end)) = mems[i];
             if seen.len() > lim {
                 res.overflow = true;
                 break;
+            }
+            if ends == [true; 2] {
+                // the whole read here, and nothing else through this block
+                seen.entry((is_rc, vec![Block { q: 0, len: n as u16, g: d as u32, alts: 1 }], None)).or_insert(None);
+                res.overflow |= seen.len() > lim;
+                continue;
             }
             (cx.work, cx.overflow) = (0, false);
             // one-mismatch reach of the anchored block itself (tolerant tier)
@@ -1601,8 +1708,13 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
             let b = tier as u8;
             // an explanation needs both sides: first the one that ends inside the read, which must find a junction, and the
             // other only when it did (of a repeat's hundreds of blocks nearly all end there)
+            let end = |q: usize| vec![Part { q, blocks: vec![], gene: None, mm: None }];
             let (ls, rs);
-            if rl == 0 && rr < n {
+            if ends[0] {
+                (ls, rs) = (end(0), cx.right(d, rr, rr1, max_start, min_end, None, 0, b));
+            } else if ends[1] {
+                (ls, rs) = (cx.left(d, rl, rl1, min_end, max_start, None, 0, b), end(n));
+            } else if rl == 0 && rr < n {
                 rs = cx.right(d, rr, rr1, max_start, min_end, None, 0, b);
                 ls = if rs.is_empty() { vec![] } else { cx.left(d, rl, rl1, min_end, max_start, None, 0, b) };
             } else {
