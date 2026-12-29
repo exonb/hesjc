@@ -3,6 +3,7 @@
 <p>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/language-Rust-cb7352?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Language: Rust"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/binary-hesjc-227e77?style=flat-square" alt="Binary: hesjc"></a>
+  <a href="https://doi.org/10.21203/rs.3.rs-12230964/v1"><img src="https://img.shields.io/badge/preprint-Research_Square-3b6fb6?style=flat-square" alt="Preprint: Research Square"></a>
   <a href="https://exonb.com/"><img src="docs/exonb-badge.svg" alt="Project: exonb"></a>
   <a href="https://claude.ai/"><img src="https://img.shields.io/badge/built_with-Claude-D97757?style=flat-square&amp;logo=claude&amp;logoColor=white" alt="Built with Claude"></a>
 </p>
@@ -380,7 +381,22 @@ Rust programs can read the files through `hesjc_core`.
 
 ## Citation
 
-An article on `hesjc` is in preparation. Until it is out, please cite this repository and the version you used (`hesjc --version`).
+If you use `hesjc`, please cite the article and give the version you used (`hesjc --version`):
+
+> Guo W. hesjc: compact storage and rapid splicing and expression analysis of bulk, single-cell and long-read RNA-seq
+> alignments. *Research Square* (preprint), 2026. https://doi.org/10.21203/rs.3.rs-12230964/v1
+
+```bibtex
+@article{guo2026hesjc,
+  title   = {hesjc: compact storage and rapid splicing and expression analysis of bulk, single-cell and long-read RNA-seq alignments},
+  author  = {Guo, Weiheng},
+  journal = {Research Square},
+  note    = {Preprint},
+  year    = {2026},
+  doi     = {10.21203/rs.3.rs-12230964/v1},
+  url     = {https://doi.org/10.21203/rs.3.rs-12230964/v1}
+}
+```
 
 ## License
 

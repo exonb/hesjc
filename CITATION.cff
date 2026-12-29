@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use hesjc, please cite the article below and give the version you used (hesjc --version)."
+title: hesjc
+type: software
+authors:
+  - family-names: Guo
+    given-names: Weiheng
+    orcid: "https://orcid.org/0000-0001-5668-0613"
+repository-code: "https://github.com/exonb/hesjc"
+url: "https://exonb.com/"
+license: AGPL-3.0-or-later
+preferred-citation:
+  type: article
+  title: "hesjc: compact storage and rapid splicing and expression analysis of bulk, single-cell and long-read RNA-seq alignments"
+  authors:
+    - family-names: Guo
+      given-names: Weiheng
+      orcid: "https://orcid.org/0000-0001-5668-0613"
+  journal: Research Square
+  status: preprint
+  year: 2026
+  month: 12
+  doi: 10.21203/rs.3.rs-12230964/v1
+  url: "https://doi.org/10.21203/rs.3.rs-12230964/v1"
