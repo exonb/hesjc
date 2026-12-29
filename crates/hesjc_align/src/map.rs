@@ -514,12 +514,9 @@ pub fn run(o: &RunOpts) -> Result<()> {
     let (map_tx, map_rx) = std::sync::mpsc::sync_channel::<Job>(2);
     let (post_tx, post_rx) = std::sync::mpsc::channel::<(Job, Vec<Fresh>)>();
     let rr = &r;
-    // the first seeding on a device too, when there is one
+    // a device seeds reads beside the pool when there is one (its tables upload meanwhile)
     let gtabs = crate::gpu::tabs(rr);
     let gt = gtabs.as_ref();
-    if let Some(d) = he_gpu::device().filter(|_| gt.is_some()) {
-        eprintln!("[align] seeding on {d} beside the CPU");
-    }
     // bytes / count of all results ever stored (prepare estimates the memo size from them)
     let (out_bytes, out_n) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
     let (out_bytes, out_n) = (&out_bytes, &out_n);
@@ -534,15 +531,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
     }
     let st = &StageTimes::default();
     let mut prep = crate::reads::Prep::new(o.trim, o.filter, true);
-    // the device takes batches once its tables are up (uploaded beside the first batches, which the CPU seeds)
-    let ready = &std::sync::atomic::AtomicBool::new(false);
     let collected = std::thread::scope(|scope| -> Result<Collected> {
-        if let Some(t) = gt {
-            scope.spawn(move || {
-                crate::gpu::warm(t, rr, &o.cfg);
-                ready.store(true, RLX);
-            });
-        }
         let mapper = scope.spawn(move || {
             he_par::global().scope(move |sc| {
                 for job in map_rx {
@@ -552,21 +541,22 @@ pub fn run(o: &RunOpts) -> Result<()> {
                     }
                     st.tok.fetch_add(w.elapsed().as_nanos() as u64, RLX);
                     let post_tx = post_tx.clone();
-                    // with a ready device: the first seeding of the batch's new reads in one call, here on the mapper thread
-                    // while the pool maps the batches before it (what the device hands back is seeded on the CPU)
-                    let first: Option<Vec<Option<crate::search::Seeds>>> = gt.filter(|_| ready.load(RLX)).map(|t| {
-                        let w = std::time::Instant::now();
-                        let seqs: Vec<Option<Vec<u8>>> = he_par::map_range(job.miss.len(), |i| {
-                            if cache.get(&job.mkeys[i][..]).is_some() { None } else { crate::search::seeded(&o.cfg, job.seq(job.miss[i])) }
-                        });
-                        let f = crate::gpu::seeds(t, rr, &o.cfg, &seqs);
-                        st.preseed.fetch_add(w.elapsed().as_nanos() as u64, RLX);
-                        f
-                    });
                     // a batch is a NORMAL-lane task: the pieces of running batches (JOIN lane) go first
                     sc.spawn_in(he_par::NORMAL, "map", move |_| {
-                        let fresh: Vec<Fresh> = match first {
-                            Some(first) => he_par::map_owned(first.into_iter().enumerate().collect(), |(i, f)| compute(rr, an, mo, o, job.seq(job.miss[i]), &job.mkeys[i], cache, f)),
+                        let fresh: Vec<Fresh> = match gt {
+                            // the reads the run's memo holds need no seeds; the others go through the device and the pool
+                            Some(t) => {
+                                let n = job.miss.len();
+                                let hit: Vec<bool> = he_par::map_range(n, |i| cache.get(&job.mkeys[i][..]).is_some());
+                                let todo: Vec<usize> = (0..n).filter(|&i| !hit[i]).collect();
+                                let seqs: Vec<&[u8]> = todo.iter().map(|&i| job.seq(job.miss[i])).collect();
+                                let mapped = crate::gpu::map_batch(t, rr, &o.cfg, &seqs, |k, first| compute(rr, an, mo, o, seqs[k], &job.mkeys[todo[k]], cache, first));
+                                let mut got: Vec<Option<Fresh>> = he_par::map_range(n, |i| hit[i].then(|| compute(rr, an, mo, o, job.seq(job.miss[i]), &job.mkeys[i], cache, None)));
+                                for (&i, f) in todo.iter().zip(mapped) {
+                                    got[i] = Some(f);
+                                }
+                                got.into_iter().map(Option::unwrap).collect()
+                            }
                             None => job.miss.par().zip(job.mkeys.par()).map(|(&x, k)| compute(rr, an, mo, o, job.seq(x), k, cache, None)).collect(),
                         };
                         let _ = post_tx.send((job, fresh));
@@ -801,6 +791,9 @@ pub fn run(o: &RunOpts) -> Result<()> {
     // unmapping tens of GB of index and annotation tables is left to process exit
     std::mem::forget(an_owned);
     std::mem::forget(mo_owned);
+    if let Some(d) = he_gpu::device().filter(|_| gtabs.is_some()) {
+        eprintln!("[align] seeding shared with {d}");
+    }
     drop(gtabs);
     std::mem::forget(r);
     std::mem::forget(ix);
@@ -862,15 +855,13 @@ struct StageTimes {
     sink_work: std::sync::atomic::AtomicU64,
     /// inside prepare: the sample-wide dictionary
     p_dict: std::sync::atomic::AtomicU64,
-    /// mapper, summed over its batches: the seed windows verified at once (with a device)
-    preseed: std::sync::atomic::AtomicU64,
 }
 
 impl StageTimes {
     fn report(&self) {
         let s = |x: &std::sync::atomic::AtomicU64| x.load(RLX) as f64 / 1e9;
         eprintln!(
-            "[align] stages (s): pairing wait-reads {:.1} trim+keys {:.1} | prepare wait {:.1} work {:.1} wait-mapper {:.1} | mapper wait-token {:.1} | intake wait {:.1} work {:.1} | output tasks {:.1} (summed) | sink wait {:.1} work {:.1} | prepare: dict {:.1} | preseed {:.1} (summed)",
+            "[align] stages (s): pairing wait-reads {:.1} trim+keys {:.1} | prepare wait {:.1} work {:.1} wait-mapper {:.1} | mapper wait-token {:.1} | intake wait {:.1} work {:.1} | output tasks {:.1} (summed) | sink wait {:.1} work {:.1} | prepare: dict {:.1}",
             s(&self.pair_in),
             s(&self.p_trim),
             s(&self.prep_in),
@@ -882,8 +873,7 @@ impl StageTimes {
             s(&self.emit),
             s(&self.sink_in),
             s(&self.sink_work),
-            s(&self.p_dict),
-            s(&self.preseed)
+            s(&self.p_dict)
         );
     }
 }

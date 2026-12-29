@@ -98,6 +98,30 @@ impl<'a> Ref<'a> {
     pub(crate) fn b(&self, g: u32) -> u8 {
         self.ix.base(g as usize) as u8
     }
+    /// The sites p of lo..=hi with a splice motif, ascending, as (p, + strand): donors (GT + / CT - at p, p + 1) or acceptors (AG + /
+    /// AC - at p - 2, p - 1); 32 positions per comparison.
+    #[inline]
+    pub(crate) fn motifs(&self, lo: u32, hi: u32, donor: bool, mut f: impl FnMut(u32, bool)) {
+        let (mut p, end) = (if donor { lo } else { lo.max(2) } as usize, hi as usize + 1);
+        while p < end {
+            let k = (end - p).min(32);
+            // x: the base that tells the strand (G + / C -); y: the fixed one (T of a donor, A of an acceptor) as both bits set
+            let (x, y) = if donor { (self.ix.word(p), self.ix.word(p + 1)) } else { (self.ix.word(p - 1), !self.ix.word(p - 2)) };
+            let mut hit = (x ^ (x >> 1)) & y & (y >> 1) & 0x5555_5555_5555_5555 & mask(k);
+            while hit != 0 {
+                let t = hit.trailing_zeros();
+                f((p + t as usize / 2) as u32, (x >> (t + 1)) & 1 == 1);
+                hit &= hit - 1;
+            }
+            p += k;
+        }
+    }
+    /// is there a motif of the strand in lo..=hi (`motifs`)
+    pub(crate) fn has_motif(&self, lo: u32, hi: u32, donor: bool, plus: bool) -> bool {
+        let mut any = false;
+        self.motifs(lo, hi, donor, |_, x| any |= x == plus);
+        any
+    }
     /// first position >= g that may not be matched
     #[inline]
     pub(crate) fn fwd_limit(&self, g: u32) -> u32 {

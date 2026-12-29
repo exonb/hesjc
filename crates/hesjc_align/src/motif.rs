@@ -9,7 +9,9 @@
 //! A position is kept when the 6 key bases plus the motif are inside one contig and free of N.
 //! The same sets are stored three times, keyed by 2, 4 and 6 bases, so a prefix/suffix of any
 //! length 1..=6 needs at most 4 buckets. Keys use the k-mer convention (first base high bits);
-//! positions are sorted inside each bucket. Files: motif{k}.off, motif{k}.pos.
+//! positions are sorted inside each bucket. Files: motif{k}.off, motif{k}.pos, and motif{k}.top, the first position of every
+//! page of .pos: a bucket holds up to millions of positions, and a binary search over them misses the cache (and, mapped, the
+//! page tables) at most of its steps; the pages' firsts stay in the cache, and the rest of the search is inside one page.
 
 use crate::Index;
 use anyhow::{Result, ensure};
@@ -20,6 +22,9 @@ use std::path::Path;
 pub const KEY: usize = 6;
 pub const KEYS: [usize; 3] = [2, 4, 6];
 pub const NT: usize = 4;
+
+/// positions in a page (4 KB)
+const PAGE: usize = 1024;
 
 fn nbits(ix: &Index) -> Result<Vec<u64>> {
     let len = ix.meta.genome_len as usize;
@@ -131,6 +136,7 @@ pub fn build(index: &Path) -> Result<()> {
         });
         crate::write_u32(&dir.join(format!("motif{k}.off")), &off)?;
         crate::write_u32(&dir.join(format!("motif{k}.pos")), &pos)?;
+        crate::write_u32(&dir.join(format!("motif{k}.top")), &tops(&pos))?;
         let per: Vec<u64> = (0..NT).map(|t| (off[(t + 1) * nbk] - off[t * nbk]) as u64).collect();
         eprintln!(
             "[align motif] key {k}: acceptor+ {} acceptor- {} donor+ {} donor- {}, {:.1}s",
@@ -167,6 +173,60 @@ struct Table {
     k: usize,
     off: Arr,
     pos: Arr,
+    /// pos[i * PAGE]
+    top: Vec<u32>,
+}
+
+fn tops(pos: &[u32]) -> Vec<u32> {
+    he_par::map_range(pos.len().div_ceil(PAGE), |i| pos[i * PAGE])
+}
+
+/// The page firsts of a stored table: its .top file, made here when the index has none (or one of other positions).
+fn stored_tops(dir: &Path, k: usize, pos: &[u32]) -> Vec<u32> {
+    let path = dir.join(format!("motif{k}.top"));
+    let n = pos.len().div_ceil(PAGE);
+    if let Ok(b) = std::fs::read(&path)
+        && b.len() == n * 4
+    {
+        let v: Vec<u32> = b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+        if (0..n).step_by(n / 64 + 1).all(|i| v[i] == pos[i * PAGE]) {
+            return v;
+        }
+    }
+    let v = tops(pos);
+    // a read-only index is used as it is; a run beside this one sees a whole file or none
+    let tmp = dir.join(format!("motif{k}.top.{}", std::process::id()));
+    if crate::write_u32(&tmp, &v).is_err() || std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    v
+}
+
+impl Table {
+    /// first index of [a, z), a sorted run of pos, whose position is >= x
+    #[inline]
+    fn lower(&self, a: usize, z: usize, x: u32) -> usize {
+        // the pages that begin inside the run
+        let (p0, p1) = (a / PAGE + 1, z.div_ceil(PAGE));
+        let n = if p0 < p1 { self.top[p0..p1].partition_point(|&v| v < x) } else { 0 };
+        let from = if n == 0 { a } else { (p0 - 1 + n) * PAGE };
+        let to = ((p0 + n) * PAGE).min(z);
+        from + self.pos[from..to].partition_point(|&v| v < x)
+    }
+    /// the positions of bucket `key` of type ty in [lo, hi]
+    #[inline]
+    fn range(&self, ty: usize, key: usize, lo: u32, hi: u32) -> &[u32] {
+        let b = ty * (1 << (2 * self.k)) + key;
+        let (a, z) = (self.off[b] as usize, self.off[b + 1] as usize);
+        let i = self.lower(a, z, lo);
+        // mostly few follow
+        let near = (i + 16).min(z);
+        let mut j = i + self.pos[i..near].iter().take_while(|&&v| v <= hi).count();
+        if j == near && j < z {
+            j = self.lower(j, z, hi + 1);
+        }
+        &self.pos[i..j]
+    }
 }
 
 /// table restricted to positions with their bit set in `m` (read from plain mappings, so the
@@ -196,7 +256,8 @@ fn filtered(k: usize, dir: &Path, m: &[u64]) -> Result<Table> {
             *o = x;
         }
     });
-    Ok(Table { k, off: Arr::V(noff), pos: Arr::V(npos) })
+    let top = tops(&npos);
+    Ok(Table { k, off: Arr::V(noff), pos: Arr::V(npos), top })
 }
 
 pub struct Motif {
@@ -206,13 +267,6 @@ pub struct Motif {
 fn u32s(m: &[u8]) -> &[u32] {
     // SAFETY: files written as native little-endian u32 arrays; mmap is page aligned.
     unsafe { std::slice::from_raw_parts(m.as_ptr() as *const u32, m.len() / 4) }
-}
-
-#[inline]
-fn in_range(b: &[u32], lo: u32, hi: u32) -> &[u32] {
-    let i = b.partition_point(|&x| x < lo);
-    let j = b.partition_point(|&x| x <= hi);
-    &b[i..j.max(i)]
 }
 
 impl Motif {
@@ -250,7 +304,10 @@ impl Motif {
         let mut tabs = vec![];
         for k in KEYS {
             let t = match &mask {
-                None => Table { k, off: m(format!("motif{k}.off"))?, pos: m(format!("motif{k}.pos"))? },
+                None => {
+                    let pos = m(format!("motif{k}.pos"))?;
+                    Table { k, off: m(format!("motif{k}.off"))?, top: stored_tops(dir, k, &pos), pos }
+                }
                 Some(v) => filtered(k, dir, v)?,
             };
             ensure!(t.off.len() == NT * (1 << (2 * k)) + 1, "motif{k}.off size mismatch");
@@ -266,11 +323,6 @@ impl Motif {
     fn table(&self, pl: usize) -> &Table {
         self.tabs.iter().find(|t| t.k >= pl).unwrap_or(self.tabs.last().unwrap())
     }
-    #[inline]
-    fn bucket(t: &Table, ty: usize, key: usize) -> &[u32] {
-        let i = ty * (1 << (2 * t.k)) + key;
-        &t.pos[t.off[i] as usize..t.off[i + 1] as usize]
-    }
     /// Acceptor positions x in [lo, hi] of type ty (0 = +, 1 = -) whose first pl (<= 6) bases equal
     /// `prefix` (first base highest). f is called with each non-empty sorted slice.
     pub fn acceptors(&self, ty: usize, prefix: u32, pl: usize, lo: u32, hi: u32, mut f: impl FnMut(&[u32])) {
@@ -279,7 +331,7 @@ impl Motif {
         let sh = 2 * (t.k - pl);
         let base = (prefix as usize) << sh;
         for key in base..base + (1 << sh) {
-            let s = in_range(Self::bucket(t, ty, key), lo, hi);
+            let s = t.range(ty, key, lo, hi);
             if !s.is_empty() {
                 f(s);
             }
@@ -291,7 +343,7 @@ impl Motif {
         let (pl, suffix) = if pl > t.k { (t.k, suffix & ((1u32 << (2 * t.k)) - 1)) } else { (pl, suffix) };
         for h in 0..1usize << (2 * (t.k - pl)) {
             let key = (h << (2 * pl)) | suffix as usize;
-            let s = in_range(Self::bucket(t, 2 + ty, key), lo, hi);
+            let s = t.range(2 + ty, key, lo, hi);
             if !s.is_empty() {
                 f(s);
             }

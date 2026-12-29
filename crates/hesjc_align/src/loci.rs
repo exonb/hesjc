@@ -17,29 +17,94 @@ pub struct Gene {
     pub end: u32,
 }
 
-/// Annotated splice sites of one gene with the 16 genome bases next to each site.
+/// An annotated splice site: its position, the 16 genome bases on its exon side as a code and how many of them are valid, and
+/// its continuation offsets [normal, decoy motif strand]: for an intron end a the smallest k >= 1 such that a + k is an
+/// annotated intron start of the gene or carries a donor motif (255 = none); for an intron start e likewise to the left
+/// (e - k an annotated intron end or an acceptor motif).
+#[derive(Clone, Copy)]
+pub(crate) struct Site {
+    pub(crate) p: u32,
+    pub(crate) code: u32,
+    pub(crate) valid: u8,
+    pub(crate) next: [u8; 2],
+}
+
+/// One side's sites of a gene for lookup by the 4 read bases next to the junction: first those examined whatever the bases
+/// (fewer than 4 valid ones, or a continuation within them), by position, then the others by (key, position).
+#[derive(Default, Clone)]
+pub(crate) struct Keyed {
+    v: Vec<Site>,
+    always: usize,
+    /// shift of the key in a code: the first 4 bases (24, intron ends) or the last 4 (0, intron starts)
+    sh: u32,
+}
+
+/// The sites a lookup examines, as slices of its table.
+pub(crate) struct Runs<'a> {
+    r: [&'a [Site]; 14],
+    n: usize,
+}
+impl<'a> Runs<'a> {
+    fn push(&mut self, s: &'a [Site]) {
+        if !s.is_empty() {
+            self.r[self.n] = s;
+            self.n += 1;
+        }
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.r[..self.n].iter().map(|s| s.len()).sum()
+    }
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &'a Site> + '_ {
+        self.r[..self.n].iter().flat_map(|s| s.iter())
+    }
+}
+
+impl Keyed {
+    fn new(sites: Vec<Site>, sh: u32) -> Self {
+        let (mut v, mut rest): (Vec<Site>, Vec<Site>) = sites.into_iter().partition(|s| s.valid < 4 || s.next[0] < 4 || s.next[1] < 4);
+        let always = v.len();
+        rest.sort_unstable_by_key(|s| ((s.code >> sh) as u8, s.p));
+        v.append(&mut rest);
+        Keyed { v, always, sh }
+    }
+    /// The sites at lo <= p < hi to examine for a read with the 4 bases `key` next to the junction; with `near`, also those whose
+    /// key differs from it in one base (a mismatch inside the key).
+    pub(crate) fn runs(&self, key: u8, near: bool, lo: u32, hi: u32) -> Runs<'_> {
+        let mut out = Runs { r: [&[]; 14], n: 0 };
+        let (a, t) = self.v.split_at(self.always);
+        let i = a.partition_point(|s| s.p < lo);
+        out.push(&a[i..i + a[i..].partition_point(|s| s.p < hi)]);
+        let mut run = |k: u8| {
+            let i = t.partition_point(|s| ((s.code >> self.sh) as u8, s.p) < (k, lo));
+            out.push(&t[i..i + t[i..].iter().take_while(|s| (s.code >> self.sh) as u8 == k && s.p < hi).count()]);
+        };
+        run(key);
+        if near {
+            for i in 0..4 {
+                for x in 1..4u8 {
+                    run(key ^ (x << (2 * i)));
+                }
+            }
+        }
+        out
+    }
+    /// All sites; the caller checks the positions.
+    pub(crate) fn all(&self) -> Runs<'_> {
+        let mut out = Runs { r: [&[]; 14], n: 0 };
+        out.push(&self.v);
+        out
+    }
+}
+
+/// Annotated splice sites of one gene.
 #[derive(Default, Clone)]
 pub(crate) struct Sites {
-    /// intron starts e (end of upstream exon), code of g[e-16..e], valid length
+    /// intron starts e (end of the upstream exon) and intron ends a (start of the downstream exon), ascending
     pub(crate) l: Vec<u32>,
-    pub(crate) lc: Vec<u32>,
-    pub(crate) lv: Vec<u8>,
-    /// intron ends a (start of downstream exon), code of g[a..a+16], valid length
     pub(crate) r: Vec<u32>,
-    pub(crate) rc: Vec<u32>,
-    pub(crate) rv: Vec<u8>,
-    /// continuation offsets, [normal, decoy motif strand]: rf[a] = smallest k >= 1 such that a+k is an
-    /// annotated intron start of this gene or carries a donor motif (255 = none); lf likewise for
-    /// intron starts e looking left (e-k annotated intron end or acceptor motif)
-    pub(crate) rf: [Vec<u8>; 2],
-    pub(crate) lf: [Vec<u8>; 2],
-    /// (first 4 bases after a, index) sorted, for sites with >= 4 valid bases and rf >= 4
-    pub(crate) rb: Vec<(u8, u32)>,
-    /// sites that must always be examined (valid < 4 or continuation < 4)
-    pub(crate) rs: Vec<u32>,
-    /// (last 4 bases before e, index) sorted / always-examined, for intron starts
-    pub(crate) lb: Vec<(u8, u32)>,
-    pub(crate) ls: Vec<u32>,
+    /// the same for lookup, coded by g[e-16..e] / g[a..a+16]
+    pub(crate) lk: Keyed,
+    pub(crate) rk: Keyed,
 }
 
 /// Sites as sorted (position, gene), with the first index of every 1 kb of genome: a binary search over all sites
@@ -141,73 +206,39 @@ impl Annot {
             s.l.dedup();
             s.r.sort_unstable();
             s.r.dedup();
-            for &e in &s.l {
-                let (c, v) = r.code_before(e);
-                s.lc.push(c);
-                s.lv.push(v);
-                lsites.push((e, gi as u32));
-            }
-            for &a in &s.r {
-                let (c, v) = r.code_after(a);
-                s.rc.push(c);
-                s.rv.push(v);
-                rsites.push((a, gi as u32));
-            }
+            lsites.extend(s.l.iter().map(|&e| (e, gi as u32)));
+            rsites.extend(s.r.iter().map(|&a| (a, gi as u32)));
         }
         // the enumeration skips genome stretches outside every gene span when it looks for junctions
         for &(p, gi) in lsites.iter().chain(&rsites) {
             let g = &genes[gi as usize];
             ensure!(g.start <= p && p < g.end, "intron site {p} outside the span of gene {}", g.id);
         }
-        // continuation offsets and 4-base buckets
+        // the lookup tables with their continuation offsets
         for (gi, st) in sites.iter_mut().enumerate() {
-            let gplus = genes[gi].plus;
-            let len = r.len;
-            for (vi, plus) in [gplus, !gplus].into_iter().enumerate() {
-                let (d0, a1) = if plus { (2u8, 2u8) } else { (1u8, 1u8) };
-                st.rf[vi] = st
-                    .r
-                    .iter()
-                    .map(|&a| {
-                        (1u32..255)
-                            .find(|&k| {
-                                let e = a + k;
-                                e + 1 < len && (st.l.binary_search(&e).is_ok() || (r.b(e + 1) == 3 && r.b(e) == d0))
-                            })
-                            .unwrap_or(255) as u8
-                    })
-                    .collect();
-                st.lf[vi] = st
-                    .l
-                    .iter()
-                    .map(|&e| {
-                        (1u32..255)
-                            .find(|&k| {
-                                k + 2 <= e && {
-                                    let a = e - k;
-                                    st.r.binary_search(&a).is_ok() || (r.b(a - 2) == 0 && r.b(a - 1) == a1)
-                                }
-                            })
-                            .unwrap_or(255) as u8
-                    })
-                    .collect();
-            }
-            for j in 0..st.r.len() {
-                if st.rv[j] < 4 || st.rf[0][j] < 4 || st.rf[1][j] < 4 {
-                    st.rs.push(j as u32);
-                } else {
-                    st.rb.push(((st.rc[j] >> 24) as u8, j as u32));
-                }
-            }
-            for j in 0..st.l.len() {
-                if st.lv[j] < 4 || st.lf[0][j] < 4 || st.lf[1][j] < 4 {
-                    st.ls.push(j as u32);
-                } else {
-                    st.lb.push(((st.lc[j] & 0xFF) as u8, j as u32));
-                }
-            }
-            st.rb.sort_unstable();
-            st.lb.sort_unstable();
+            let plus = genes[gi].plus;
+            let next_r = |a: u32, plus: bool| {
+                let d0 = if plus { 2u8 } else { 1u8 };
+                let k = (1u32..255).find(|&k| {
+                    let e = a + k;
+                    e + 1 < r.len && (st.l.binary_search(&e).is_ok() || (r.b(e + 1) == 3 && r.b(e) == d0))
+                });
+                k.unwrap_or(255) as u8
+            };
+            let next_l = |e: u32, plus: bool| {
+                let a1 = if plus { 2u8 } else { 1u8 };
+                let k = (1u32..255).find(|&k| {
+                    k + 2 <= e && {
+                        let a = e - k;
+                        st.r.binary_search(&a).is_ok() || (r.b(a - 2) == 0 && r.b(a - 1) == a1)
+                    }
+                });
+                k.unwrap_or(255) as u8
+            };
+            let site = |p: u32, (code, valid): (u32, u8), next: [u8; 2]| Site { p, code, valid, next };
+            let rk = st.r.iter().map(|&a| site(a, r.code_after(a), [plus, !plus].map(|x| next_r(a, x)))).collect();
+            let lk = st.l.iter().map(|&e| site(e, r.code_before(e), [plus, !plus].map(|x| next_l(e, x)))).collect();
+            (st.rk, st.lk) = (Keyed::new(rk, 24), Keyed::new(lk, 0));
         }
         let mut gspan: Vec<(u32, u32, u32)> = genes.iter().enumerate().map(|(i, g)| (g.start, g.end, i as u32)).collect();
         gspan.sort_unstable();
@@ -302,6 +333,15 @@ impl Annot {
             }
         }
     }
+    /// The genes whose span overlaps lo..=hi (less than a bin apart), as (start, end, gene), in the order of `genes_at`.
+    pub(crate) fn genes_over(&self, lo: u32, hi: u32) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+        let bin = |b: u32| &self.gbin[self.gboff[b as usize] as usize..self.gboff[b as usize + 1] as usize];
+        let (b0, b1) = (lo >> GBIN, hi >> GBIN);
+        debug_assert!(b1 <= b0 + 1);
+        // those that start in the second bin come first: the bins are in descending order of the start
+        let second = if b1 > b0 { bin(b1) } else { &[] };
+        second.iter().filter(move |g| g.0 >> GBIN == b1).chain(bin(b0)).copied().filter(move |g| g.0 <= hi && lo < g.1)
+    }
     /// append genes whose span overlaps [s, e)
     pub(crate) fn genes_overlapping(&self, s: u32, e: u32, out: &mut Vec<u32>) {
         for b in (s >> GBIN) as usize..=((e - 1) >> GBIN) as usize {
@@ -317,12 +357,6 @@ impl Annot {
         let ex = &self.gene_ex[gi as usize];
         let i = ex.partition_point(|x| x.1 <= s);
         i < ex.len() && ex[i].0 < e
-    }
-    /// does gene gi's span contain p
-    #[inline]
-    pub(crate) fn gene_has(&self, gi: u32, p: u32) -> bool {
-        let g = &self.genes[gi as usize];
-        g.start <= p && p < g.end
     }
     /// is e an annotated intron start of any gene
     pub(crate) fn any_l(&self, e: u32) -> bool {

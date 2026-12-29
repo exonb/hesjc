@@ -149,37 +149,10 @@ pub(crate) fn trail(a: u32, b: u32) -> usize {
     if x == 0 { 16 } else { (x.trailing_zeros() / 2) as usize }
 }
 
-/// The site indices j in `js` (ascending, into `out`) of a gene's site table keyed by the 4 read bases next to a junction
-/// (`(key, j)`, sorted), merged with those of `always`; with `near`, also those whose key differs from the read's in one base
-/// (a mismatch inside the key).
-fn keyed(tab: &[(u8, u32)], key: u8, near: bool, always: &[u32], js: std::ops::Range<u32>, out: &mut Vec<u32>) {
-    let run = |k: u8| {
-        let t = &tab[tab.partition_point(|x| *x < (k, js.start))..];
-        t.iter().take_while(move |x| **x < (k, js.end)).map(|x| x.1)
-    };
-    let mut rest = always[always.partition_point(|&j| j < js.start)..].iter().copied().take_while(|&j| j < js.end).peekable();
-    if near {
-        out.extend(run(key));
-        for i in 0..4 {
-            for x in 1..4u8 {
-                out.extend(run(key ^ (x << (2 * i))));
-            }
-        }
-        out.extend(rest);
-        out.sort_unstable();
-        return;
-    }
-    for j in run(key) {
-        while let Some(x) = rest.next_if(|&x| x < j) {
-            out.push(x);
-        }
-        out.push(j);
-    }
-    out.extend(rest);
-}
-
 /// a junction target inside a block: (read position, site, gene, annotated)
 type Target = (usize, u32, u32, bool);
+/// an annotated site a block may continue from: (site, exact bases, bases through one mismatch, edit budget left)
+type Kept = (u32, usize, usize, u8);
 
 pub(crate) struct Ctx<'a> {
     pub(crate) r: &'a Ref<'a>,
@@ -192,9 +165,11 @@ pub(crate) struct Ctx<'a> {
     pub(crate) bc: &'a [u32],
     pub(crate) work: usize,
     pub(crate) overflow: bool,
-    pub(crate) gbuf: Vec<u32>,
+    /// the genes over a block: (start, end, gene, strand of its motifs is +)
+    gbuf: Vec<(u32, u32, u32, bool)>,
     /// free buffers of the running `right` / `left` calls (they recurse)
     ubufs: Vec<Vec<u32>>,
+    kbufs: Vec<Vec<Kept>>,
     tbufs: Vec<Vec<Target>>,
     /// tolerant tier: clipped ends allowed (at most maxclip bases in total per end)
     pub(crate) tier: bool,
@@ -263,7 +238,7 @@ impl Ctx<'_> {
         if i < st.l.len() && st.l[i] <= hi {
             return true;
         }
-        (lo..=hi).any(|e| self.r.b(e + 1) == 3 && self.r.b(e) == if plus { 2 } else { 1 })
+        self.r.has_motif(lo, hi, true, plus)
     }
     /// Can a block start at some read position in [from, to] (from >= 1) after a junction?
     pub(crate) fn cont_l(&self, gi: u32, d: i64, from: usize, to: usize) -> bool {
@@ -274,7 +249,32 @@ impl Ctx<'_> {
         if i < st.r.len() && st.r[i] <= hi {
             return true;
         }
-        (lo..=hi).any(|a| a >= 2 && self.r.b(a - 2) == 0 && self.r.b(a - 1) == if plus { 2 } else { 1 })
+        self.r.has_motif(lo, hi, false, plus)
+    }
+    /// The novel sites (motif: donors or acceptors) at genome lo..=hi of a block on diagonal d, for `gene` or every gene there,
+    /// after the annotated ones of the same stretch, which `out` holds.
+    fn novel_sites(&mut self, d: i64, gene: Option<u32>, lo: u32, hi: u32, donor: bool, out: &mut Vec<Target>) {
+        let an = self.an;
+        let mut gs = std::mem::take(&mut self.gbuf);
+        gs.clear();
+        match gene {
+            Some(gi) => {
+                let g = &an.genes[gi as usize];
+                gs.push((g.start, g.end, gi, self.mplus(gi)));
+            }
+            None => gs.extend(an.genes_over(lo, hi).map(|(s, e, gi)| (s, e, gi, self.mplus(gi)))),
+        }
+        let known = out.len();
+        if !gs.is_empty() {
+            self.r.motifs(lo, hi, donor, |p, plus| {
+                for &(s, e, gi, x) in &gs {
+                    if x == plus && s <= p && p < e && !out[..known].iter().any(|t| t.1 == p && t.2 == gi) {
+                        out.push(((p as i64 - d) as usize, p, gi, false));
+                    }
+                }
+            });
+        }
+        self.gbuf = gs;
     }
     pub(crate) fn prefix(&self, q: usize) -> (u32, usize) {
         let pl = SK.min(self.s.len() - q);
@@ -467,28 +467,7 @@ impl Ctx<'_> {
             }
         }
         // (b) novel donors (motif) inside the block, for genes covering them
-        for q in min_end..=hi_q {
-            let e = (d + q as i64) as u32;
-            let (b0, b1) = (self.r.b(e), self.r.b(e + 1));
-            if b1 != 3 || (b0 != 2 && b0 != 1) {
-                continue;
-            }
-            let plus = b0 == 2;
-            if let Some(gi) = gene {
-                if self.an.gene_has(gi, e) && self.mplus(gi) == plus && !self.an.is_l(gi, e) {
-                    targets.push((q, e, gi, false));
-                }
-                continue;
-            }
-            let mut gb = std::mem::take(&mut self.gbuf);
-            self.an.genes_at(e, &mut gb);
-            for &gi in &gb {
-                if self.mplus(gi) == plus && !self.an.is_l(gi, e) {
-                    targets.push((q, e, gi, false));
-                }
-            }
-            self.gbuf = gb;
-        }
+        self.novel_sites(d, gene, lo, hi, true, &mut targets);
         for (q, e, gi, ann) in targets.drain(..) {
             // a junction after the mismatch uses the budget: >= E exact bases between them
             let (b2, mm_here) = if q > rr {
@@ -504,25 +483,22 @@ impl Ctx<'_> {
             // annotated acceptors
             let an = self.an;
             let st = &an.sites[gi as usize];
-            let j0 = st.r.partition_point(|&a| a < e + MIN_INTRON) as u32;
             let fi = self.cfg.decoy as usize;
             // candidates: a full tail match or a match reaching the next possible junction needs >= 4
             // matching bases unless the site is in the always-examined list (a mismatch is >= E > 4
             // bases into a block, so the 4-base key is exact in the tolerant tier too)
             // both sites annotated in the tolerant tier: the mismatch may sit in the key (`near_r`), its 12 neighbours are keys too
             let lax = b2 > 0 && ann;
-            let mut cand = self.ubuf();
-            if n - q < 4 {
-                cand.extend(j0..st.r.len() as u32);
-            } else {
-                keyed(&st.rb, (self.fc[q] >> 24) as u8, lax, &st.rs, j0..u32::MAX, &mut cand);
-            }
+            let from = e + MIN_INTRON;
+            let cand = if n - q < 4 { st.rk.all() } else { st.rk.runs((self.fc[q] >> 24) as u8, lax, from, u32::MAX) };
             if self.bump(cand.len()) {
                 return out;
             }
-            for j in cand.drain(..) {
-                let j = j as usize;
-                let (a, c, v) = (st.r[j], st.rc[j], st.rv[j]);
+            let mut kept = self.kbufs.pop().unwrap_or_default();
+            for &Site { p: a, code: c, valid: v, next } in cand.iter() {
+                if a < from {
+                    continue;
+                }
                 let m0 = self.fwd_site(q, a, c, v);
                 let (m1, bb) = match (b2 > 0, lax && m0 < E) {
                     (false, _) => (m0, 0),
@@ -532,17 +508,22 @@ impl Ctx<'_> {
                 if m1 == 0 {
                     continue;
                 }
-                let useful = q + m1 >= n || st.rf[fi][j] as usize <= m1 || self.clip_r(q + m0, m0) || (m1 > m0 && self.clip_r(q + m1, m1));
+                let useful = q + m1 >= n || next[fi] as usize <= m1 || self.clip_r(q + m0, m0) || (m1 > m0 && self.clip_r(q + m1, m1));
                 if !useful {
                     continue;
                 }
+                kept.push((a, m0, m1, bb));
+            }
+            // by position, whatever the table's order: a mate with more explanations than the cap keeps the first
+            kept.sort_unstable();
+            for (a, m0, m1, bb) in kept.drain(..) {
                 for p in self.right(a as i64 - q as i64, q + m0, q + m1, q, q + 1, Some(gi), depth + 1, bb) {
                     let mut bl = p.blocks;
                     bl.insert(0, Block { q: q as u16, len: (p.q - q) as u16, g: a, alts: 1 });
                     out.push(Part { q, blocks: bl, gene: Some(gi), mm: mm_here.or(p.mm) });
                 }
             }
-            self.free(cand);
+            self.kbufs.push(kept);
             // novel donor -> novel acceptor: only onto another seeded block of the read (an exact match
             // of >= W bases found independently, >= ANCHOR of it after the junction), so both sides are
             // anchored and no short tail is placed by chance: exons the annotation lacks on both sides
@@ -634,7 +615,7 @@ impl Ctx<'_> {
             // the gene's next annotated exon start: a new exon inside an annotated intron)
             if self.short
                 && (!self.tier || b2 > 0)
-                && let Some(&na) = st.r.get(j0 as usize)
+                && let Some(&na) = st.r.get(st.r.partition_point(|&a| a < from))
             {
                 for k in ME_MIN..SK.min(n - q) {
                     let hk = na.saturating_sub(MIN_INTRON + k as u32).min(hi);
@@ -716,31 +697,7 @@ impl Ctx<'_> {
             }
         }
         // novel acceptors (motif before a) inside the block
-        for q in lo_q..=max_start {
-            let a = (d + q as i64) as u32;
-            if a < 2 {
-                continue;
-            }
-            let (b0, b1) = (self.r.b(a - 2), self.r.b(a - 1));
-            if b0 != 0 || (b1 != 2 && b1 != 1) {
-                continue;
-            }
-            let plus = b1 == 2;
-            if let Some(gi) = gene {
-                if self.an.gene_has(gi, a) && self.mplus(gi) == plus && !self.an.is_r(gi, a) {
-                    targets.push((q, a, gi, false));
-                }
-                continue;
-            }
-            let mut gb = std::mem::take(&mut self.gbuf);
-            self.an.genes_at(a, &mut gb);
-            for &gi in &gb {
-                if self.mplus(gi) == plus && !self.an.is_r(gi, a) {
-                    targets.push((q, a, gi, false));
-                }
-            }
-            self.gbuf = gb;
-        }
+        self.novel_sites(d, gene, lo, hi, false, &mut targets);
         for (q, a, gi, ann) in targets.drain(..) {
             // a junction before the mismatch uses the budget: >= E exact bases between them
             let (b2, mm_here) = if q < rl {
@@ -755,21 +712,19 @@ impl Ctx<'_> {
             let (plus, gstart) = (g.plus != self.cfg.decoy, g.start);
             let an = self.an;
             let st = &an.sites[gi as usize];
-            let j1 = st.l.partition_point(|&e| e + MIN_INTRON <= a) as u32;
             let fi = self.cfg.decoy as usize;
             let lax = b2 > 0 && ann;
-            let mut cand = self.ubuf();
-            if q < 4 {
-                cand.extend(0..j1);
-            } else {
-                keyed(&st.lb, (self.bc[q] & 0xFF) as u8, lax, &st.ls, 0..j1, &mut cand);
-            }
+            // intron starts below `to`
+            let to = (a + 1).saturating_sub(MIN_INTRON);
+            let cand = if q < 4 { st.lk.all() } else { st.lk.runs((self.bc[q] & 0xFF) as u8, lax, 0, to) };
             if self.bump(cand.len()) {
                 return out;
             }
-            for j in cand.drain(..) {
-                let j = j as usize;
-                let (e, c, v) = (st.l[j], st.lc[j], st.lv[j]);
+            let mut kept = self.kbufs.pop().unwrap_or_default();
+            for &Site { p: e, code: c, valid: v, next } in cand.iter() {
+                if e >= to {
+                    continue;
+                }
                 let ml0 = self.bwd_site(q, e, c, v);
                 let (ml1, bb) = match (b2 > 0, lax && ml0 < E) {
                     (false, _) => (ml0, 0),
@@ -779,17 +734,21 @@ impl Ctx<'_> {
                 if ml1 == 0 {
                     continue;
                 }
-                let useful = ml1 >= q || st.lf[fi][j] as usize <= ml1 || self.clip_l(q - ml0, ml0) || (ml1 > ml0 && self.clip_l(q - ml1, ml1));
+                let useful = ml1 >= q || next[fi] as usize <= ml1 || self.clip_l(q - ml0, ml0) || (ml1 > ml0 && self.clip_l(q - ml1, ml1));
                 if !useful {
                     continue;
                 }
+                kept.push((e, ml0, ml1, bb));
+            }
+            kept.sort_unstable();
+            for (e, ml0, ml1, bb) in kept.drain(..) {
                 for p in self.left(e as i64 - q as i64, q - ml0, q - ml1, q, q - 1, Some(gi), depth + 1, bb) {
                     let mut bl = p.blocks;
                     bl.push(Block { q: p.q as u16, len: (q - p.q) as u16, g: (e as i64 - q as i64 + p.q as i64) as u32, alts: 1 });
                     out.push(Part { q, blocks: bl, gene: Some(gi), mm: mm_here.or(p.mm) });
                 }
             }
-            self.free(cand);
+            self.kbufs.push(kept);
             if !ann {
                 continue;
             }
@@ -843,9 +802,8 @@ impl Ctx<'_> {
             // acceptor motif right before it
             if self.short
                 && (!self.tier || b2 > 0)
-                && j1 > 0
+                && let Some(&pe) = st.l[..st.l.partition_point(|&e| e < to)].last()
             {
-                let pe = st.l[j1 as usize - 1];
                 for k in ME_MIN..SK.min(q) {
                     let lk = (pe + MIN_INTRON + k as u32).max(gstart);
                     if lk > hi {
@@ -937,13 +895,7 @@ pub fn map_read(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]) -> MateR
     map_read_on(r, an, mo, cfg, seq, None)
 }
 
-/// The encoded read (an N as A) when `map_read` seeds it, else None (more N than allowed, shorter than a window)
-pub(crate) fn seeded(cfg: &Cfg, seq: &[u8]) -> Option<Vec<u8>> {
-    let nn = seq.iter().filter(|&&b| crate::enc(b).is_none()).count();
-    (!(nn > 1 || (nn == 1 && !cfg.tol)) && seq.len() >= W).then(|| seq.iter().map(|&b| crate::enc(b).unwrap_or(0)).collect())
-}
-
-/// `map_read`, its first seeds given (`seed(r, cfg, s, false)` of the encoded read, found elsewhere: `gpu::seeds`)
+/// `map_read`, its first seeds given (`seed(r, cfg, s, false)` of the encoded read, found on the device: `gpu::map_batch`)
 pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8], first: Option<Seeds>) -> MateResult {
     let nn = seq.iter().filter(|&&b| crate::enc(b).is_none()).count();
     let npos = seq.iter().position(|&b| crate::enc(b).is_none());
@@ -1626,7 +1578,7 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
         let mut order: Vec<(bool, std::cmp::Reverse<usize>, usize)> =
             mems.iter().enumerate().map(|(i, &((d, rl), (rr, _, _)))| (!an.in_locus((d + rl as i64) as u32), std::cmp::Reverse(rr - rl), i)).collect();
         order.sort_unstable();
-        let mut cx = Ctx { r, an, mo, cfg, s, fc, bc, work: 0, overflow: false, gbuf: vec![], ubufs: vec![], tbufs: vec![], tier, maxclip: n - min_map, mems, short };
+        let mut cx = Ctx { r, an, mo, cfg, s, fc, bc, work: 0, overflow: false, gbuf: vec![], ubufs: vec![], kbufs: vec![], tbufs: vec![], tier, maxclip: n - min_map, mems, short };
         for &(_, _, i) in &order {
             let ((d, rl), (rr, max_start, min_end)) = mems[i];
             if capped && ((rl == 0 && rr == n) || !an.in_locus((d + rl as i64) as u32)) {
@@ -1647,8 +1599,16 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
                 (rl, rr)
             };
             let b = tier as u8;
-            let ls = cx.left(d, rl, rl1, min_end, max_start, None, 0, b);
-            let rs = cx.right(d, rr, rr1, max_start, min_end, None, 0, b);
+            // an explanation needs both sides: first the one that ends inside the read, which must find a junction, and the
+            // other only when it did (of a repeat's hundreds of blocks nearly all end there)
+            let (ls, rs);
+            if rl == 0 && rr < n {
+                rs = cx.right(d, rr, rr1, max_start, min_end, None, 0, b);
+                ls = if rs.is_empty() { vec![] } else { cx.left(d, rl, rl1, min_end, max_start, None, 0, b) };
+            } else {
+                ls = cx.left(d, rl, rl1, min_end, max_start, None, 0, b);
+                rs = if ls.is_empty() { vec![] } else { cx.right(d, rr, rr1, max_start, min_end, None, 0, b) };
+            }
             res.overflow |= cx.overflow;
             'outer: for l in &ls {
                 for rp in &rs {

@@ -1,24 +1,24 @@
-//! The first seeding of a batch's reads (`search::seed(r, cfg, s, false)`) in one call, one he_gpu item per read: a read's 16-mer
-//! keys, the minimizer of each window, its list in the bucket tables, the candidates against the genome and the exact blocks they
-//! anchor, all inside the item. The device seeds a batch while the pool maps the others; with no device every read is seeded on
-//! the CPU as before.
+//! A batch's reads mapped with the device beside the pool: one he_gpu item per read seeds it (`search::seed(r, cfg, s, false)`:
+//! its 16-mer keys, the minimizer of each window, its list in the bucket tables, the candidates against the genome and the exact
+//! blocks they anchor), and the pool maps it from those seeds; the reads the device does not take are mapped on the pool as
+//! before. With no device every read is mapped on the pool.
 //!
-//! The item does what `seed` does, step by step and in its order, so its blocks are `seed`'s. What it cannot do it hands back:
-//! a read with a costly window (a list of repeat families, read through the run's memo) or more blocks than the output holds is
-//! seeded on the CPU. With sample variants (`--var`) the blocks' extension reads them, and nothing goes to the device.
+//! The item does what `seed` does, step by step and in its order, so its blocks are `seed`'s. What it cannot do it gives back
+//! (mapped on the pool from scratch): a read with a base other than ACGT or shorter than a window, a costly window (a list of
+//! repeat families, read through the run's memo), more blocks than the output holds. With sample variants (`--var`) the blocks'
+//! extension reads them, and nothing goes to the device.
 
 use crate::genome::Ref;
-use crate::search::{Cfg, Mems, Seeds, codes};
+use crate::search::{Cfg, Mems, Seeds, codes, W};
 use he_gpu::{Resident, ResidentRef, TabSrc};
 
 /// blocks a read's output holds (both strands); a read with more is seeded on the CPU
 const MMAX: u32 = 32;
 
-/// One read (`sq`: bases 0..3) seeded on both strands. Output: per block (diagonal h - w as u32, strand, rl | rr << 16,
-/// latest window start | earliest window end << 16), in the order `seed` makes them; `st`: blocks | repeat_skipped << 16 |
-/// handed back << 17.
+/// One read (`sq`: its bases as read) seeded on both strands. Output: per block (diagonal h - w as u32, strand, rl | rr << 16,
+/// latest window start | earliest window end << 16), in the order `seed` makes them; `st`: blocks | repeat_skipped << 16.
 #[he_gpu::kernel(cost = sq.len() as u64 * 64)]
-fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits: Tab<u32>, pos: Tab<u32>, gw: Tab<u32>, lims: Tab<u32>, nruns: Tab<u32>, cst: Tab<u32>, hcode: Tab<u32>, hcount: Tab<u32>, glen: u32, kc: Scr<u32, sq>, kh: Scr<u32, sq>, mem: Put<u32, { 4 * mmax }>, st: Out<u32>) {
+fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits: Tab<u32>, pos: Tab<u32>, gw: Tab<u32>, lims: Tab<u32>, nruns: Tab<u32>, cst: Tab<u32>, hcode: Tab<u32>, hcount: Tab<u32>, glen: u32, es: Scr<u32, sq>, kc: Scr<u32, sq>, kh: Scr<u32, sq>, mem: Put<u32, { 4 * mmax }>, st: Out<u32>) {
     fn mix(x: u32) -> u32 {
         let mut h = x;
         h ^= h >> 16;
@@ -53,6 +53,20 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
         if k >= 16 { 0xffffffffu32 } else { (1u32 << (2 * k)) - 1 }
     }
     let n = sq.len();
+    if n < 32 {
+        give_back();
+    }
+    // bases 0..3 (`enc`, either case); any other: the CPU's
+    let mut q0 = 0u32;
+    while q0 < n {
+        let b = sq[q0] | 32;
+        let c = if b == 97 { 0u32 } else if b == 99 { 1u32 } else if b == 103 { 2u32 } else if b == 116 { 3u32 } else { 4u32 };
+        if c == 4 {
+            give_back();
+        }
+        es[q0] = c;
+        q0 += 1;
+    }
     let nw = gw.len();
     let nl = lims.len() / 2;
     let nr = nruns.len() / 2;
@@ -63,21 +77,20 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
     let nwin = if (n - 32) % 8 == 0 { nw0 } else { nw0 + 1 };
     let mut nm = 0u32;
     let mut rep = 0u32;
-    let mut back = 0u32;
     let mut si = 0u32;
-    while si < 2 && back == 0 {
+    while si < 2 {
         // keys of the 16-mers at 0..=n-16: (count, mix(code)), the count from HEAVY_MIN on
         let mut c = 0u32;
         let mut q = 0u32;
         while q < 15 {
-            let b = if si == 0 { sq[q] } else { 3 - sq[n - 1 - q] };
+            let b = if si == 0 { es[q] } else { 3 - es[n - 1 - q] };
             c = (c << 2) | b;
             q += 1;
         }
         q = 0;
         while q + 16 <= n {
             let p = q + 15;
-            let b = if si == 0 { sq[p] } else { 3 - sq[n - 1 - p] };
+            let b = if si == 0 { es[p] } else { 3 - es[n - 1 - p] };
             c = (c << 2) | b;
             let mut a0 = 0u32;
             let mut a1 = nh;
@@ -94,7 +107,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
             q += 1;
         }
         let mut wi = 0u32;
-        while wi < nwin && back == 0 {
+        while wi < nwin {
             let w = if wi < nw0 { wi * 8 } else { n - 32 };
             wi += 1;
             // repeat guard: both 16-mers of the window
@@ -115,7 +128,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
             let mut t = 0u32;
             while t < 16 {
                 let p = m + t;
-                let b = if si == 0 { sq[p] } else { 3 - sq[n - 1 - p] };
+                let b = if si == 0 { es[p] } else { 3 - es[n - 1 - p] };
                 cm = (cm << 2) | b;
                 t += 1;
             }
@@ -165,8 +178,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
             let ls = (sw - 2 * blk) * 32 + sb - ci;
             let le = (ew - 2 * blk) * 32 + eb - ci;
             if (le - ls) * 16 >= costly {
-                back = 1;
-                continue;
+                give_back();
             }
             // the window's bases
             let mut lo = 0u32;
@@ -175,8 +187,8 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
             while t < 16 {
                 let p0 = w + t;
                 let p1 = w + 16 + t;
-                let c0 = if si == 0 { sq[p0] } else { 3 - sq[n - 1 - p0] };
-                let c1 = if si == 0 { sq[p1] } else { 3 - sq[n - 1 - p1] };
+                let c0 = if si == 0 { es[p0] } else { 3 - es[n - 1 - p0] };
+                let c1 = if si == 0 { es[p1] } else { 3 - es[n - 1 - p1] };
                 lo |= c0 << (2 * t);
                 hi |= c1 << (2 * t);
                 t += 1;
@@ -184,10 +196,10 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
             let o = m - w;
             // more candidates than the cap: count first (a window with more hits than the cap gives none)
             let mut mode = if le - ls > cap { 0u32 } else { 1u32 };
-            while mode < 2 && back == 0 {
+            while mode < 2 {
                 let mut cnt = 0u32;
                 let mut jj = ls;
-                while jj < le && back == 0 {
+                while jj < le {
                     let x = pos[jj];
                     jj += 1;
                     if x < o {
@@ -261,8 +273,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
                         continue;
                     }
                     if nm == mmax {
-                        back = 1;
-                        continue;
+                        give_back();
                     }
                     // backwards from (w, h): exact bases before them down to the barrier (`Ref::bwd_limit`, `Ref::bwd0`)
                     let bl = if h == 0 {
@@ -302,7 +313,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
                         let mut u = 0u32;
                         while u < kq {
                             let p = w - i - kq + u;
-                            let b = if si == 0 { sq[p] } else { 3 - sq[n - 1 - p] };
+                            let b = if si == 0 { es[p] } else { 3 - es[n - 1 - p] };
                             rw |= b << (2 * u);
                             u += 1;
                         }
@@ -361,7 +372,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
                             let mut u = 0u32;
                             while u < kq {
                                 let p = qf + i2 + u;
-                                let b = if si == 0 { sq[p] } else { 3 - sq[n - 1 - p] };
+                                let b = if si == 0 { es[p] } else { 3 - es[n - 1 - p] };
                                 rw |= b << (2 * u);
                                 u += 1;
                             }
@@ -401,7 +412,7 @@ fn seed_read(sq: Rag<u8>, cap: u32, mmax: u32, costly: u32, base: Tab<u32>, bits
         }
         si += 1;
     }
-    st = nm | (rep << 16) | (back << 17);
+    st = nm | (rep << 16);
 }
 
 /// The genome as 32-bit words (16 bases each): the index's own bytes when they are aligned, else a copy
@@ -431,12 +442,12 @@ fn words(b: &[u8]) -> Option<&[u32]> {
     (head.is_empty() && tail.is_empty() && cfg!(target_endian = "little")).then_some(mid)
 }
 
-/// The tables when there is a device and the reads are seeded without sample variants (else None: every read on the CPU)
+/// The tables when kernels may run on a device and the reads are seeded without sample variants (else None: every read on
+/// the pool). Their upload starts here; until it is done the pool maps every read.
 pub(crate) fn tabs<'a>(r: &Ref<'a>) -> Option<Tabs<'a>> {
-    if !r.var.is_empty() {
+    if !r.var.is_empty() || !he_gpu::present() {
         return None;
     }
-    he_gpu::device()?;
     let g = r.ix.genome_bytes();
     let gw = match words(g) {
         Some(w) => Words::Mapped(ResidentRef::new(w)),
@@ -460,46 +471,34 @@ pub(crate) fn tabs<'a>(r: &Ref<'a>) -> Option<Tabs<'a>> {
     })
 }
 
-/// The first seeds of the encoded reads `seqs` (`search::seeded`; None: not seeded here): Some where the batch's call seeded
-/// the read, None where it is to be seeded on the CPU as usual
-pub(crate) fn seeds(t: &Tabs, r: &Ref, cfg: &Cfg, seqs: &[Option<Vec<u8>>]) -> Vec<Option<Seeds>> {
-    let ix: Vec<usize> = (0..seqs.len()).filter(|&i| seqs[i].is_some()).collect();
-    let sq: Vec<&[u8]> = ix.iter().map(|&i| seqs[i].as_deref().unwrap()).collect();
+/// `f(i, first seeds)` for every read of `seqs` (as read): the seeds from the device where it took the read, None where the
+/// read is to be seeded on the CPU (by `f`, as `map_read` does)
+pub(crate) fn map_batch<O: Send>(t: &Tabs, r: &Ref, cfg: &Cfg, seqs: &[&[u8]], f: impl Fn(usize, Option<Seeds>) -> O + Sync) -> Vec<O> {
     let gw: &dyn TabSrc<u32> = match &t.gw {
         Words::Mapped(x) => x,
         Words::Copied(x) => x,
     };
     let cap = cfg.max_hits.min(u32::MAX as usize / 64) as u32;
-    let (mem, st) = seed_read(&sq, cap, MMAX, crate::wmemo::COST_MIN as u32, &t.base, &t.bits, &t.pos, gw, &t.lims, &t.nruns, &t.cst, &t.hcode, &t.hcount, t.glen);
     let glen = r.len as i64;
-    let got: Vec<Option<Seeds>> = he_par::map_range(ix.len(), |k| {
-        let s = st[k];
-        if (s >> 17) & 1 == 1 {
-            return None;
-        }
-        let rcs: Vec<u8> = sq[k].iter().rev().map(|&b| 3 - b).collect();
-        let strands = [sq[k], &rcs[..]].map(codes);
-        let mut mems: [Mems; 2] = Default::default();
-        for b in mem[k * 4 * MMAX as usize..].chunks_exact(4).take((s & 0xffff) as usize) {
-            // the diagonal h - w in u32 arithmetic: below the genome's length it is itself, above it a negative one
-            let d = if (b[0] as i64) < glen { b[0] as i64 } else { b[0] as i64 - (1i64 << 32) };
-            mems[b[1] as usize].push(((d, (b[2] & 0xffff) as usize), ((b[2] >> 16) as usize, (b[3] & 0xffff) as usize, (b[3] >> 16) as usize)));
-        }
-        // a block is found once, so the keys are distinct (as in `seed`)
-        for m in &mut mems {
-            m.sort_unstable_by_key(|x| x.0);
-        }
-        Some(Seeds { rcs, strands, mems, repeat_skipped: (s >> 16) & 1 == 1 })
-    });
-    let mut out: Vec<Option<Seeds>> = (0..seqs.len()).map(|_| None).collect();
-    for (&i, s) in ix.iter().zip(got) {
-        out[i] = s;
-    }
-    out
+    let fin = |i: usize, mem: &[u32], st: u32| f(i, Some(decode(seqs[i], st, mem, glen)));
+    seed_read_with(seqs, cap, MMAX, crate::wmemo::COST_MIN as u32, &t.base, &t.bits, &t.pos, gw, &t.lims, &t.nruns, &t.cst, &t.hcode, &t.hcount, t.glen, |i| f(i, None), fin)
 }
 
-/// Uploads the tables (and builds the kernel) with one read, so that no batch waits for it
-pub(crate) fn warm(t: &Tabs, r: &Ref, cfg: &Cfg) {
-    let read: Vec<u8> = (0..64u8).map(|i| (i * 7 + i / 5) & 3).collect();
-    seeds(t, r, cfg, &[Some(read)]);
+/// A read's `Seeds` from the device's blocks (the read is ACGT only and at least a window long: else it was given back)
+fn decode(seq: &[u8], st: u32, mem: &[u32], glen: i64) -> Seeds {
+    debug_assert!(seq.len() >= W);
+    let s: Vec<u8> = seq.iter().map(|&b| crate::enc(b).unwrap_or(0)).collect();
+    let rcs: Vec<u8> = s.iter().rev().map(|&b| 3 - b).collect();
+    let strands = [&s[..], &rcs[..]].map(codes);
+    let mut mems: [Mems; 2] = Default::default();
+    for b in mem.chunks_exact(4).take((st & 0xffff) as usize) {
+        // the diagonal h - w in u32 arithmetic: below the genome's length it is itself, above it a negative one
+        let d = if (b[0] as i64) < glen { b[0] as i64 } else { b[0] as i64 - (1i64 << 32) };
+        mems[b[1] as usize].push(((d, (b[2] & 0xffff) as usize), ((b[2] >> 16) as usize, (b[3] & 0xffff) as usize, (b[3] >> 16) as usize)));
+    }
+    // a block is found once, so the keys are distinct (as in `seed`)
+    for m in &mut mems {
+        m.sort_unstable_by_key(|x| x.0);
+    }
+    Seeds { rcs, strands, mems, repeat_skipped: (st >> 16) & 1 == 1 }
 }
