@@ -178,12 +178,12 @@ struct Collected {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compute(r: &Ref, an: &Annot, mo: &Motif, o: &RunOpts, s: &[u8], key: &[u8], cache: &Cache, pre: Option<&crate::search::Pre>) -> Fresh {
+fn compute(r: &Ref, an: &Annot, mo: &Motif, o: &RunOpts, s: &[u8], key: &[u8], cache: &Cache, first: Option<crate::search::Seeds>) -> Fresh {
     let (m, ns, cached) = match cache.get(key) {
         Some(v) => (dec_result(v), 0, Some(*v)),
         None => {
             let t = std::time::Instant::now();
-            let m = crate::search::map_read_on(r, an, mo, &o.cfg, s, pre);
+            let m = crate::search::map_read_on(r, an, mo, &o.cfg, s, first);
             (m, t.elapsed().as_nanos() as u64, None)
         }
     };
@@ -514,11 +514,11 @@ pub fn run(o: &RunOpts) -> Result<()> {
     let (map_tx, map_rx) = std::sync::mpsc::sync_channel::<Job>(2);
     let (post_tx, post_rx) = std::sync::mpsc::channel::<(Job, Vec<Fresh>)>();
     let rr = &r;
-    // the seed windows' verification on a device too, when there is one
+    // the first seeding on a device too, when there is one
     let gtabs = crate::gpu::tabs(rr);
     let gt = gtabs.as_ref();
     if let Some(d) = he_gpu::device().filter(|_| gt.is_some()) {
-        eprintln!("[align] seed windows on {d} and the CPU");
+        eprintln!("[align] seeding on {d} beside the CPU");
     }
     // bytes / count of all results ever stored (prepare estimates the memo size from them)
     let (out_bytes, out_n) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
@@ -534,7 +534,15 @@ pub fn run(o: &RunOpts) -> Result<()> {
     }
     let st = &StageTimes::default();
     let mut prep = crate::reads::Prep::new(o.trim, o.filter, true);
+    // the device takes batches once its tables are up (uploaded beside the first batches, which the CPU seeds)
+    let ready = &std::sync::atomic::AtomicBool::new(false);
     let collected = std::thread::scope(|scope| -> Result<Collected> {
+        if let Some(t) = gt {
+            scope.spawn(move || {
+                crate::gpu::warm(t, rr, &o.cfg);
+                ready.store(true, RLX);
+            });
+        }
         let mapper = scope.spawn(move || {
             he_par::global().scope(move |sc| {
                 for job in map_rx {
@@ -544,22 +552,21 @@ pub fn run(o: &RunOpts) -> Result<()> {
                     }
                     st.tok.fetch_add(w.elapsed().as_nanos() as u64, RLX);
                     let post_tx = post_tx.clone();
+                    // with a ready device: the first seeding of the batch's new reads in one call, here on the mapper thread
+                    // while the pool maps the batches before it (what the device hands back is seeded on the CPU)
+                    let first: Option<Vec<Option<crate::search::Seeds>>> = gt.filter(|_| ready.load(RLX)).map(|t| {
+                        let w = std::time::Instant::now();
+                        let seqs: Vec<Option<Vec<u8>>> = he_par::map_range(job.miss.len(), |i| {
+                            if cache.get(&job.mkeys[i][..]).is_some() { None } else { crate::search::seeded(&o.cfg, job.seq(job.miss[i])) }
+                        });
+                        let f = crate::gpu::seeds(t, rr, &o.cfg, &seqs);
+                        st.preseed.fetch_add(w.elapsed().as_nanos() as u64, RLX);
+                        f
+                    });
                     // a batch is a NORMAL-lane task: the pieces of running batches (JOIN lane) go first
                     sc.spawn_in(he_par::NORMAL, "map", move |_| {
-                        // with a device: the plain seed windows of the batch's new reads verified at once (device and pool side by side)
-                        let fresh: Vec<Fresh> = match gt {
-                            Some(t) => {
-                                let w = std::time::Instant::now();
-                                let seqs: Vec<Option<Vec<u8>>> = he_par::map_range(job.miss.len(), |i| {
-                                    if cache.get(&job.mkeys[i][..]).is_some() { None } else { crate::search::seeded(&o.cfg, job.seq(job.miss[i])) }
-                                });
-                                let b = crate::gpu::preseed(t, rr, &o.cfg, &seqs);
-                                st.preseed.fetch_add(w.elapsed().as_nanos() as u64, RLX);
-                                he_par::map_range(job.miss.len(), |i| {
-                                    let pre = b.plans[i].as_ref().map(|(pl, at)| crate::search::Pre { plan: pl, hits: &b.hits, at: &b.at[*at..*at + pl.len()] });
-                                    compute(rr, an, mo, o, job.seq(job.miss[i]), &job.mkeys[i], cache, pre.as_ref())
-                                })
-                            }
+                        let fresh: Vec<Fresh> = match first {
+                            Some(first) => he_par::map_owned(first.into_iter().enumerate().collect(), |(i, f)| compute(rr, an, mo, o, job.seq(job.miss[i]), &job.mkeys[i], cache, f)),
                             None => job.miss.par().zip(job.mkeys.par()).map(|(&x, k)| compute(rr, an, mo, o, job.seq(x), k, cache, None)).collect(),
                         };
                         let _ = post_tx.send((job, fresh));
