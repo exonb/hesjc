@@ -94,6 +94,11 @@ Reads without primers stay whole. No read is dropped for its quality; inserts be
 The `.lsjc` is that of `hesjc scan long` on the BAM. `PREFIX.summary.csv` has the mapped share, the errors by kind, and the share of
 annotated introns by orientation: the two orientations should agree.
 
+Two passes: the first finds the introns, those that several reads bear out are then known, and the reads near them are aligned again.
+The input is read twice, so it has to be a file. A read that fits a gene and its processed (intronless) copy equally well is the gene's. A read
+with several places as good is kept, with `NH` above 1 and MAPQ 0 (`multi` in the `.lsjc`); most such reads are short pieces, so the summary
+also has the share of unique reads among inserts of 200 bases on.
+
 Do not give such reads to `minimap2 -uf` as they come: half of them are antisense, and their junctions are then lost.
 
 ## SRA runs

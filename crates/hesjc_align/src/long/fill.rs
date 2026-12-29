@@ -11,6 +11,7 @@
 //! The two strands of the transcript are scored apart over the whole read (a donor of one is no donor of the other) and the
 //! better one, with what the read's own ends say, gives the junctions.
 use super::chain::{Chain, DEL_MAX};
+use super::found::NEAR;
 use super::dp::{Dp, EXT, MAT, MIS, NEG, OPEN, Ops, push};
 use crate::K;
 use crate::bam::{OP_D, OP_I, OP_M, OP_N};
@@ -19,12 +20,18 @@ use crate::loci::Annot;
 
 /// cost of a site that is not annotated: GT / AG, GC, any other
 const SITE: [i32; 3] = [-5, -9, -14];
-/// both sites annotated as one intron
+/// both sites known as one intron: annotated, or shown by the first pass
 const KNOWN: i32 = 2;
-/// A new intron of L bases costs this many times log2(L) beside its sites. A piece of the read is found somewhere in L bases by chance
-/// when it carries log2(L) bits, a matched base (score 2) carries 2; the rest is for the rarity of long introns and the copies of a
-/// repeat, each with its own surroundings to find a piece in.
+/// A new intron costs this many times log2(room) beside its sites. A piece of the read is found somewhere in L bases by chance when it
+/// carries log2(L) bits, a matched base (score 2) carries 2; the rest is for the rarity of long introns and the copies of a repeat, each
+/// with its own surroundings to find a piece in. The room is the intron's length. In the first pass, which is to see all there may
+/// be, it is less for sites near annotated ones: a true site 3 bases from one gains a read no more than an indel costs, 10.
 const FAR: f32 = 1.5;
+/// Second pass: a new intron with both ends by those of a known one that has the reads, and not accepted beside it, is that one with an
+/// error at the junction.
+const SHIFTED: i32 = -60;
+/// a new exon without an anchor is looked for in introns up to this long
+const SCAN: u32 = 20_000;
 /// an annotated exon passed without an anchor
 const EXON: i32 = -6;
 /// what going on through an annotated intron at an end must gain
@@ -42,6 +49,8 @@ pub struct Cx<'a> {
     /// (start, end) and (end, start) of the annotated introns, sorted
     by_l: Vec<(u32, u32)>,
     by_r: Vec<(u32, u32)>,
+    /// the second pass: known introns with many reads in the first, sorted
+    strong: Option<Vec<(u32, u32)>>,
 }
 
 pub struct Aln {
@@ -54,6 +63,8 @@ pub struct Aln {
     pub ops: Ops,
     /// the transcript's strand on the genome: 0 +, 1 -
     pub strand: Option<u8>,
+    /// it has an annotated intron
+    pub known: bool,
 }
 
 #[derive(Default)]
@@ -65,17 +76,28 @@ pub struct Work {
     u: Vec<u8>,
 }
 
+/// a strong intron has both ends by those of e..z
+fn shifted(v: &[(u32, u32)], e: u32, z: u32) -> bool {
+    let i = v.partition_point(|x| x.0 + NEAR < e);
+    v[i..].iter().take_while(|x| x.0 <= e + NEAR).any(|x| x.1.abs_diff(z) <= NEAR)
+}
+
+/// what a new intron found in a room of n bases costs beside its sites
+fn far(n: u32) -> i32 {
+    -(FAR * (n as f32 + 1.0).log2()) as i32
+}
+
 fn rev(s: &[u8]) -> Vec<u8> {
     s.iter().rev().copied().collect()
 }
 
 impl<'a> Cx<'a> {
-    pub fn new(r: &'a Ref<'a>, an: &'a Annot) -> Self {
-        let mut by_l: Vec<(u32, u32)> = an.introns.iter().map(|&x| ((x >> 32) as u32, x as u32)).collect();
+    pub fn new(r: &'a Ref<'a>, an: &'a Annot, strong: Option<Vec<(u32, u32)>>) -> Self {
+        let mut by_l: Vec<(u32, u32)> = an.introns.iter().chain(&an.found).map(|&x| ((x >> 32) as u32, x as u32)).collect();
         let mut by_r: Vec<(u32, u32)> = by_l.iter().map(|&(e, a)| (a, e)).collect();
         by_l.sort_unstable();
         by_r.sort_unstable();
-        Cx { r, an, by_l, by_r }
+        Cx { r, an, by_l, by_r, strong }
     }
     /// up to n bases from g on (`fwd`) or before g going left, not past the contig or into N
     fn bases(&self, g: u32, n: usize, fwd: bool, t: &mut Vec<u8>) {
@@ -114,7 +136,7 @@ impl<'a> Cx<'a> {
     }
     /// what an intron e..z costs beside its sites
     fn pair(&self, e: u32, z: u32, s: usize) -> i32 {
-        if self.an.is_intron(e, z) {
+        if self.an.is_known(e, z) {
             return KNOWN;
         }
         // two sites of one gene: an exon skipped, a new pairing
@@ -122,7 +144,11 @@ impl<'a> Cx<'a> {
         if self.an.lsites.from(e).iter().take_while(|x| x.0 == e).any(|x| one(&x)) {
             return 0;
         }
-        -(FAR * ((z - e) as f32).log2()) as i32
+        match &self.strong {
+            None => far((self.an.lsites.gap(e) as u64 + 1).saturating_mul(self.an.rsites.gap(z) as u64 + 1).min((z - e) as u64) as u32),
+            Some(v) if shifted(v, e, z) => SHIFTED,
+            _ => far(z - e),
+        }
     }
     /// The best part of a path that starts at base p of q and at g: an outer piece that does not earn the intron before it is left off.
     /// Its ops, where it starts (q, g) and ends, its score.
@@ -177,61 +203,97 @@ impl<'a> Cx<'a> {
         };
         let don: Vec<[i32; 2]> = (0..=w.t.len()).map(|j| self.site(ge + j as u32, true)).collect();
         let acc: Vec<[i32; 2]> = (0..=w.u.len()).map(|j| self.site(gs - j as u32, false)).collect();
+        // what a site is worth depends on the other one: beside the best cell of a row the best at a known site is kept
+        let known = |cost: &[[i32; 2]]| -> Vec<[i32; 2]> { cost.iter().map(|c| c.map(|x| if x == 0 { 0 } else { NEG })).collect() };
+        let (kdon, kacc) = (known(&don), known(&acc));
         let simple = [0, 1].map(|s| {
-            let (l, r) = (ends(&w.l, &don, s), ends(&w.r, &acc, s));
-            let mut best = (NEG, 0);
+            let (l, r) = ([ends(&w.l, &don, s), ends(&w.l, &kdon, s)], [ends(&w.r, &acc, s), ends(&w.r, &kacc, s)]);
+            // score, bases of the read left of the intron, bases of the genome taken on either side
+            let mut best = (NEG, 0, 0, 0);
             for i in 0..=n {
-                let ((a, jl), (b, jr)) = (l[i], r[n - i]);
-                let (e, z) = (ge + jl as u32, gs - jr as u32);
-                if z < e + INTRON_MIN {
-                    continue;
-                }
-                let x = a + b + self.pair(e, z, s);
-                if x > best.0 {
-                    best = (x, i);
+                for (u, v) in [(1, 1), (0, 1), (1, 0), (0, 0)] {
+                    let ((a, jl), (b, jr)) = (l[u][i], r[v][n - i]);
+                    let (e, z) = (ge + jl as u32, gs - jr as u32);
+                    // the pair adds KNOWN at most
+                    if z < e + INTRON_MIN || a + b + KNOWN <= best.0 {
+                        continue;
+                    }
+                    let x = a + b + self.pair(e, z, s);
+                    if x > best.0 {
+                        best = (x, i, jl, jr);
+                    }
                 }
             }
-            (best, l, r)
+            best
         });
         // an exon left out costs the better strand its bases and an insertion; a loss below this is errors
-        let poor = simple[0].0.0.max(simple[1].0.0) < MAT * n as i32 - 16;
+        let poor = simple[0].0.max(simple[1].0) < MAT * n as i32 - 16;
         let mut s = 0;
-        simple.map(|(best, l, r)| {
+        // to an exon in between, a new site has its intron to pay for as well
+        let new = |cost: &[[i32; 2]]| -> Vec<[i32; 2]> { cost.iter().map(|c| c.map(|x| if x == 0 { 0 } else { x + far(gs - ge) })).collect() };
+        let (don, acc) = if poor { (new(&don), new(&acc)) } else { (don, acc) };
+        simple.map(|best| {
             s += 1;
-            if poor
-                && let Some(x) = self.exons(q, ge, gs, s - 1, best.0, &l, &r, &w.l, &w.r, &mut w.ex)
-            {
-                return x;
+            if poor {
+                let (l, r) = (ends(&w.l, &don, s - 1), ends(&w.r, &acc, s - 1));
+                if let Some(x) = self.exons(q, ge, gs, s - 1, best.0, &l, &r, &w.l, &w.r, &mut w.ex) {
+                    return x;
+                }
             }
             if best.0 <= NEG / 2 {
                 return (NEG, vec![]);
             }
-            let i = best.1;
+            let (_, i, jl, jr) = best;
             let mut o = vec![];
-            w.l.trace(i, l[i].1, &mut o);
+            w.l.trace(i, jl, &mut o);
             o.reverse();
-            push(&mut o, OP_N, gs - r[n - i].1 as u32 - ge - l[i].1 as u32);
+            push(&mut o, OP_N, gs - jr as u32 - ge - jl as u32);
             let mut b = vec![];
-            w.r.trace(n - i, r[n - i].1, &mut b);
+            w.r.trace(n - i, jr, &mut b);
             b.into_iter().for_each(|(op, k)| push(&mut o, op, k));
             (best.0, o)
         })
     }
 
-    /// The bridge through annotated exons of strand `s` that lie between, when that beats `min`.
+    /// Exons with a new site between the anchors, with what their new sites and introns cost: both sites known or of the common motif,
+    /// the first and the last 8 bases in the read (`words`). The clean reads find them, the second pass the others.
+    fn new_exons(&self, n: usize, ge: u32, gs: u32, s: usize, words: &[u64; 1024], v: &mut Vec<(u32, u32, i32)>) {
+        if gs - ge > SCAN {
+            return;
+        }
+        let has = |p: u32| {
+            let x = (self.r.ix.word(p as usize) & mask(8)) as usize;
+            words[x >> 6] >> (x & 63) & 1 == 1
+        };
+        for a in (ge + INTRON_MIN..(gs - INTRON_MIN).saturating_sub(8)).filter(|&a| has(a)) {
+            let x = self.site(a, false)[s];
+            if x < SITE[0] {
+                continue;
+            }
+            for e in (a + 8..=(a + n as u32 + 3).min(a + 100).min(gs - INTRON_MIN)).filter(|&e| has(e - 8)) {
+                let y = self.site(e, true)[s];
+                if y >= SITE[0] && (x, y) != (0, 0) {
+                    let cost = |site: i32, room: u32| if site == 0 { 0 } else { site + far(room) };
+                    v.push((a, e, cost(x, a - ge) + cost(y, gs - e)));
+                }
+            }
+        }
+    }
+
+    /// The bridge through exons of strand `s` that lie between, annotated or new, when that beats `min`.
     #[allow(clippy::too_many_arguments)]
     fn exons(&self, q: &[u8], ge: u32, gs: u32, s: usize, min: i32, l: &[(i32, usize)], r: &[(i32, usize)], ld: &Dp, rd: &Dp, ex: &mut Vec<Dp>) -> Option<(i32, Ops)> {
         const EXONS: usize = 40;
         let n = q.len();
         // an exon from an intron end to the next intron starts, not longer than the read's piece, of a gene over both anchors
-        let mut v: Vec<(u32, u32)> = vec![];
+        let mut v: Vec<(u32, u32, i32)> = vec![];
         for &(a, gene) in self.an.rsites.from(ge + INTRON_MIN).iter().take_while(|x| x.0 + INTRON_MIN < gs) {
             let of = &self.an.genes[gene as usize];
             if of.plus != (s == 0) || of.start > ge || of.end < gs {
                 continue;
             }
             let near = self.an.lsites.from(a + 1).iter().take_while(|x| x.0 <= a + n as u32 + 10 && x.0 + INTRON_MIN <= gs);
-            v.extend(near.filter(|x| x.1 == gene).map(|x| (a, x.0)));
+            v.extend(near.filter(|x| x.1 == gene).map(|x| (a, x.0, 0)));
         }
         v.sort_unstable();
         v.dedup();
@@ -242,7 +304,7 @@ impl<'a> Cx<'a> {
             q.windows(k).map(|x| pack(x) as usize).for_each(|x| b[x >> 6] |= 1 << (x & 63));
             b
         });
-        v.retain(|&(a, e)| {
+        v.retain(|&(a, e, _)| {
             let n = (e - a) as usize;
             let (k, b) = match n {
                 0..6 => return true,
@@ -258,16 +320,25 @@ impl<'a> Cx<'a> {
                 })
             })
         });
-        if v.is_empty() || v.len() > EXONS {
+        if v.len() > EXONS {
             return None;
         }
+        let old = v.len();
+        self.new_exons(n, ge, gs, s, &words[2], &mut v);
+        if v.len() > EXONS {
+            v.truncate(old);
+        }
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_unstable();
         if ex.len() < v.len() {
             ex.resize_with(v.len(), Dp::default);
         }
         // from[k][i]: where the read came from into exon k with i bases used (an earlier exon, or the left anchor)
         let mut from: Vec<Vec<Option<usize>>> = vec![];
         let (mut best, mut t) = ((min, 0, 0), vec![]);
-        for (k, &(a, e)) in v.iter().enumerate() {
+        for (k, &(a, e, cost)) in v.iter().enumerate() {
             let (init, src): (Vec<i32>, Vec<Option<usize>>) = (0..=n)
                 .map(|i| {
                     let start = if ge + l[i].1 as u32 + INTRON_MIN <= a { l[i].0 } else { NEG };
@@ -276,7 +347,7 @@ impl<'a> Cx<'a> {
                         if x > b.0 { (x, Some(p)) } else { b }
                     })
                 })
-                .map(|(x, p)| ((x + EXON).max(NEG), p))
+                .map(|(x, p)| ((x + EXON + cost).max(NEG), p))
                 .unzip();
             from.push(src);
             self.bases(a, (e - a) as usize, true, &mut t);
@@ -510,7 +581,13 @@ impl<'a> Cx<'a> {
         let clip = [a - used(&ol, &[OP_M, OP_I]) as usize, q.len() - z - used(&or, &[OP_M, OP_I]) as usize];
         // an unspliced chain may still have found the strand by a junction at its end
         let strand = strand.or_else(|| self.strand_of(g, &o));
-        Some(Aln { score: score + xl + xr, rc: c.rc, clip, g, end: g + used(&o, &[OP_M, OP_D, OP_N]), ops: o, strand })
+        let mut p = g;
+        let known = o.iter().any(|&(op, n)| {
+            let e = p;
+            p += if op == OP_I { 0 } else { n };
+            op == OP_N && self.an.is_intron(e, p)
+        });
+        Some(Aln { known, score: score + xl + xr, rc: c.rc, clip, g, end: g + used(&o, &[OP_M, OP_D, OP_N]), ops: o, strand })
     }
 
     /// the strand of the first annotated intron of an alignment

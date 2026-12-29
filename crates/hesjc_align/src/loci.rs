@@ -166,6 +166,12 @@ impl SiteTab {
         }
         SiteTab { v, off }
     }
+    /// more sites
+    fn add(&mut self, more: impl Iterator<Item = (u32, u32)>) {
+        let mut v = std::mem::take(&mut self.v);
+        v.extend(more);
+        *self = SiteTab::new(v, (self.off.len() - 2) << SBIN);
+    }
     /// the sites at positions >= p
     #[inline]
     pub(crate) fn from(&self, p: u32) -> &[(u32, u32)] {
@@ -174,6 +180,12 @@ impl SiteTab {
             i += 1;
         }
         &self.v[i..]
+    }
+    /// distance from p to the nearest site
+    pub(crate) fn gap(&self, p: u32) -> u32 {
+        let i = self.v.len() - self.from(p).len();
+        let d = |x: Option<&(u32, u32)>| x.map_or(u32::MAX, |x| x.0.abs_diff(p));
+        d(self.v.get(i)).min(d(i.checked_sub(1).and_then(|j| self.v.get(j))))
     }
     #[inline]
     fn any(&self, p: u32) -> bool {
@@ -203,6 +215,8 @@ pub struct Annot {
     /// per gene, the keys of its sites
     pub(crate) keys: Vec<Keys>,
     pub(crate) introns: he_hash::AHashSet<u64>,
+    /// introns the reads themselves showed (`Annot::add`)
+    pub(crate) found: he_hash::AHashSet<u64>,
     pub(crate) inlocus: Vec<u64>,
     /// genes overlapping each 64 kb bin, in descending gspan order: gbin[gboff[b]..gboff[b+1]]
     pub(crate) gboff: Vec<u32>,
@@ -347,7 +361,7 @@ impl Annot {
         } else {
             eprintln!("[align] {} missing (rerun `hesjc align annot`): microexons are not checked against annotated exons", tp.display());
         }
-        Ok(Annot { genes, lsites, rsites, sites, keys, introns, inlocus, gboff, gbin, gene_ex })
+        Ok(Annot { genes, lsites, rsites, sites, keys, introns, found: Default::default(), inlocus, gboff, gbin, gene_ex })
     }
     /// does a gene span hold p (a diagonal may point past the end of the genome: no)
     pub fn in_locus(&self, p: u32) -> bool {
@@ -418,6 +432,35 @@ impl Annot {
     /// is [e, a) an annotated intron (of any gene)
     pub(crate) fn is_intron(&self, e: u32, a: u32) -> bool {
         self.introns.contains(&(((e as u64) << 32) | a as u64))
+    }
+    /// annotated, or shown by the reads
+    pub(crate) fn is_known(&self, e: u32, a: u32) -> bool {
+        self.is_intron(e, a) || self.found.contains(&(((e as u64) << 32) | a as u64))
+    }
+    /// Take introns (start, end, + strand) the reads showed for known ones: their sites join `lsites` and `rsites`, with the gene that has
+    /// the other site or spans both, else as a gene of their own. The tables per gene of the short-read search are left as they are.
+    pub(crate) fn add(&mut self, r: &Ref, v: &[(u32, u32, bool)]) {
+        let mut of = Vec::with_capacity(v.len());
+        for &(e, a, plus) in v {
+            let at = |t: &SiteTab, p: u32| t.from(p).iter().take_while(|x| x.0 == p).map(|x| x.1).find(|&g| self.genes[g as usize].plus == plus);
+            let b = (e >> GBIN) as usize;
+            let over = || self.gbin[self.gboff[b] as usize..self.gboff[b + 1] as usize].iter().find(|s| s.plus == plus && s.start <= e && a < s.end).map(|s| s.gene);
+            let g = at(&self.lsites, e).or_else(|| at(&self.rsites, a)).or_else(over);
+            of.push(g.unwrap_or(self.genes.len() as u32));
+            if g.is_none() {
+                self.genes.push(Gene { id: format!("new_{e}_{a}"), name: String::new(), biotype: String::new(), contig: r.ix.locate(e as u64).0, plus, start: e.saturating_sub(1), end: a + 1 });
+            }
+            self.found.insert(((e as u64) << 32) | a as u64);
+        }
+        let new = |t: &SiteTab, p: u32, g: u32| !t.has(p, g);
+        let mut ls: Vec<(u32, u32)> = v.iter().zip(&of).map(|(x, &g)| (x.0, g)).filter(|x| new(&self.lsites, x.0, x.1)).collect();
+        let mut rs: Vec<(u32, u32)> = v.iter().zip(&of).map(|(x, &g)| (x.1, g)).filter(|x| new(&self.rsites, x.0, x.1)).collect();
+        for t in [&mut ls, &mut rs] {
+            t.sort_unstable();
+            t.dedup();
+        }
+        self.lsites.add(ls.into_iter());
+        self.rsites.add(rs.into_iter());
     }
     pub(crate) fn is_l(&self, gi: u32, e: u32) -> bool {
         self.lsites.has(e, gi)

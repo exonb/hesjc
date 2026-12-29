@@ -101,12 +101,13 @@ fn link(r: &Ref, v: &[Anchor], rc: bool, out: &mut Vec<Chain>) {
 }
 
 /// The chains worth aligning, best first: `q` is the read and its reverse complement. 16-mers of repeats join only when the others
-/// place nothing.
-pub fn chains(r: &Ref, q: [&[u8]; 2], codes: &mut Vec<u32>) -> Vec<Chain> {
-    const TRY: usize = 8;
+/// place nothing. And whether chains about as good as the best were left out: more copies of a repeat than are aligned.
+pub fn chains(r: &Ref, q: [&[u8]; 2], codes: &mut Vec<u32>) -> (Vec<Chain>, bool) {
+    // by the bases to align
+    let most = (16_000 / q[0].len().max(1)).clamp(8, 64);
     let mut out = vec![];
     if q[0].len() < K {
-        return out;
+        return (out, false);
     }
     for cap in [64, 1024] {
         for (rc, s) in q.iter().enumerate() {
@@ -122,6 +123,7 @@ pub fn chains(r: &Ref, q: [&[u8]; 2], codes: &mut Vec<u32>) -> Vec<Chain> {
     // a processed copy has no introns to pay for and no anchors lost to junctions: the base-level score decides between them
     let min = out.first().map_or(0.0, |c| 0.6 * c.score);
     out.retain(|c| c.score >= min);
-    out.truncate(TRY);
-    out
+    let more = out.get(most).is_some_and(|c| c.score >= 0.9 * out[0].score);
+    out.truncate(most);
+    (out, more)
 }
