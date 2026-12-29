@@ -569,7 +569,22 @@ impl<'a> Cx<'a> {
             return None;
         }
         let (part, (a, ga), (z, gz), score) = self.best_part(q, (first.1 as usize, first.0), &ops[s], s);
-        let core = &ops[s][part];
+        let mut core: Ops = ops[s][part].to_vec();
+        let (mut a, mut ga, mut z, mut gz, mut score) = (a, ga, z, gz, score);
+        // the outer anchors too may run into an intron by chance: their last bases are open again
+        let same = |i: usize, g: u32, n: u32| (0..n).map(|t| if q[i + t as usize] == self.r.b(g + t) { MAT } else { MIS }).sum::<i32>();
+        if let Some(x) = core.first_mut().filter(|x| x.0 == OP_M) {
+            let k = (x.1 / 2).min(10);
+            score -= same(a, ga, k);
+            x.1 -= k;
+            (a, ga) = (a + k as usize, ga + k);
+        }
+        if let Some(x) = core.last_mut().filter(|x| x.0 == OP_M) {
+            let k = (x.1 / 2).min(10);
+            (z, gz) = (z - k as usize, gz - k);
+            score -= same(z, gz, k);
+            x.1 -= k;
+        }
         let strand = if core.iter().any(|x| x.0 == OP_N) { strand } else { own };
         let (xl, ol) = self.end(&rev(&q[..a]), ga, false, strand, w);
         let (xr, or) = self.end(&q[z..], gz, true, strand, w);

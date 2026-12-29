@@ -275,25 +275,38 @@ Reads -> inserts (ltrim.rs) -> anchors and chains (chain.rs) -> base-level align
 new introns judged by all reads (found.rs) -> second pass -> records.
 
 - **Anchors**: every 16-mer of the read is looked up in the minimizer index. At 6.5 % errors that is one anchor per ~27 bases.
-- **Junctions**: the piece between two anchors is aligned from both sides and split where the sum, with the cost of the sites, is best.
-  Annotated sites are free. A new intron pays for its motif and for the room its sites were found in (log2 of the distance to the
-  nearest annotated site), since a short piece of a read is found somewhere in a long stretch by chance.
-- **Second pass**: one read cannot tell a new intron from a chance hit, many can. A new intron is accepted with two reads that have one
-  place and a good piece on either side, a GT-AG, GC-AG or AT-AC motif, and 5 % of the reads of any intron with both ends within 30 bases
-  (errors at a junction move it to the next motif). It is then known, and the inserts near it are aligned again. One not
-  accepted is still reported where a read pays its cost.
+- **Places**: the 8 best chains are aligned base by base; more, up to 64 for a short read, only while the read has no second place as good, or
+  none that fits as well as errors allow. The score of a chain is a poor guide for a short read, where an anchor or two make a third
+  of it. When chains about as good are left out, the read counts as having several places.
+- **Junctions**: the piece between two anchors is aligned from both sides and split where the sum, with the cost of the sites, is best. For
+  every split the best site and the best known one are kept on either side, since what a site is worth depends on the other. Known
+  sites are free. A new intron pays for its motif and for the room it was found in (log2), since a short piece of a read is found
+  somewhere in a long stretch by chance.
+- **Ends**: the outer anchors give back up to 10 bases before the ends are extended, as an anchor may run a base or two past an exon by
+  chance and hide the site; the extension goes on through known introns.
+- **Short exons** without an anchor: the annotated ones in between are tried, then new ones whose first and last 8 bases are in the read,
+  between sites that are known or have the common motif, in introns up to 20 kb.
+- **Two passes**: one read cannot tell a new intron from a chance hit, many can. The first pass is to see all there may be, so a site near
+  an annotated one is cheap: a true one 3 bases off gains a read no more than an indel costs. An intron is accepted with two reads that
+  are no copies of each other (other ends), have one place and are good on either side up to the next new intron, with a GT-AG,
+  GC-AG or AT-AC motif and 5 % of the reads of any intron with both ends within 30 bases. The second pass knows the accepted
+  ones and is strict on the others: the room is the intron's length, and a new intron with both ends within 30 bases of a known one of 20
+  reads or more is taken for that one with an error. Every insert near an accepted intron or with one not accepted is aligned again.
+  The price: a true site next to a strong one with less than 5 % of its reads is given to the strong one.
 - **Processed copies**: a place with an annotated intron has 8 points (1.5 differing bases) over one without. Before that,
   a gene and its intronless copy tied, and the reads of many ribosomal protein genes had no unique place.
 
 Measured on SRR30424918 (mouse heart, cDNA-PCR, 3.18 M inserts), 18 threads, annotation Ensembl 116:
 
-| | one pass | two passes | minimap2 (no annotation) |
-|---|---|---|---|
-| reads of left-out introns found | 83.8 % | 94.5 % | 89.8 % |
-| junction reads neither annotated nor in short reads (>= 3) | 1.60 % | 1.64 % | 0.94 % |
-| annotated junction reads | 4,133,796 | 4,133,234 | 3,759,598 |
-| time | 70 s | 91 s | |
+| | hesjc | minimap2 `-ax splice --junc-bed` |
+|---|---|---|
+| junction reads not annotated | 1.13 % | 1.10 % |
+| of these, both ends within 30 bases of annotated sites | 4,212 | 3,761 |
+| junction reads neither annotated nor in short reads (>= 3) | 1.01 % | 0.94 % |
+| annotated junction reads | 4,156,818 | 3,759,598 |
+| reads of left-out introns found | 94.9 % | 84.4 % |
+| the same, neither site known | 88.3 % | 85.6 % |
+| left-out introns found | 87.2 % | 85.1 % |
 
-The first row leaves a random 5 % of the introns out of the annotation and counts how many of their reads (those of the run with the full
-annotation) come back at the same intron. minimap2 had no annotation in any row. The reads still missed
-sit in few introns: in a tenth of the lost ones the left-out site lies 2 bases from an annotated one with ten times its reads.
+It takes 170 s. The last rows leave a random 5 % of the introns out of the annotation and count how many of their reads (those of the run
+with the full annotation) come back at the same intron, for both programs. The introns not found are those of one or two reads and those next to a stronger one.

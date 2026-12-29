@@ -49,6 +49,10 @@ const TIE: i32 = 5;
 const PARENT: i32 = 8;
 /// chains aligned of any read
 const FEW: usize = 8;
+/// what the score of a chain says no more of: errors take an anchor or two from any
+const NOISE: f32 = 2.5 * crate::K as f32;
+/// score per base of a read at its true place, with 6.5 % errors, or a little less
+const FAIR: f32 = 1.4;
 /// inserts of this length on are counted apart: a short piece is often a repeat's
 const LONG: usize = 200;
 
@@ -111,8 +115,9 @@ fn place(cx: &Cx, q: [&[u8]; 2], sense: bool, codes: &mut Vec<u32>, w: &mut Work
     let worth = |a: &Aln| a.score + if a.known { PARENT } else { 0 };
     let (mut v, mut top): (Vec<Aln>, [i32; 2]) = (vec![], [i32::MIN / 2; 2]);
     for (k, c) in chains.iter().enumerate() {
-        // past the first few only chains about as good, for a rival of a read that has none yet
-        if k >= FEW && (c.score < 0.8 * chains[0].score || !v.is_empty() && top[0] - top[1] <= TIE) {
+        // past the first few only chains about as good, for a rival of a read that has none yet,
+        // or for a better place of one whose places are worse than errors make them
+        if k >= FEW && (c.score + NOISE < chains[0].score || top[0] - top[1] <= TIE && top[0] as f32 >= FAIR * q[0].len() as f32) {
             break;
         }
         if let Some(a) = cx.align(q[c.rc as usize], c, sense, w).filter(|a| a.score >= SCORE_MIN) {
