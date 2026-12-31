@@ -66,6 +66,13 @@
   Buckets of all windows are prefetched before use, overlapping memory latency.
 - Repeat test: the smaller genome-wide count of the window's two 16-mers > 64 × max_hits (max_hits ≥ 16 is required so the threshold is ≥ 1024,
   needing only the heavy table); with hits > max_hits the whole window is dropped (no partial hits), so the result is independent of lookup order.
+- Repeats: a window with > 64 hits (`--max-hits`) tells nothing and is skipped; it says nothing about the rest of the read. The other windows map the read as usual,
+  every tier included; an exact placement of the whole read holds all its windows, the telling ones too, so the exact placements stay complete. A mate with skipped windows only
+  (`repeat_skipped`) is looked for next to the other mate (section 4). STAR does the same in its terms: seeds at ≤ 50 places anchor (winAnchorMultimapNmax), the others are only used
+  next to an anchor. Before (build 2844) windows up to 2000 hits were extended one by one, and one skipped window ended the search of a read without an exact explanation.
+  Against STAR on the same 0.2 M pairs, pairs only STAR places uniquely that stay unmapped here: sorted brain cells (mostly unspliced reads), 150 nt 5364 → 2480, poly(A) RNA 1865 → 1524,
+  total RNA 2076 → 1256; the same place among the pairs unique in both 99.71 → 99.67 %, 99.74 → 99.73 %, 99.37 → 99.28 %; CPU time of the search −46 %, −37 %, −63 %.
+  The first set single-end: 6291 → 2069. A limit of 32 gives the same within 0.1 % of the pairs, so it is not a tuned number.
 - The former full 16-mer index (29 GB, intersecting two 16-mer lists) and the step-8 sampled index were removed: output is identical,
   and the minimizer index is fastest (2M mouse pairs: 9.4 s; full index 13.6 s; sampled 14.7 s).
 - Take the MEM of each diagonal and enumerate left/right continuations recursively from it (`Ctx::left/right`): annotated sites by XOR comparison of 16-base codes,
@@ -76,7 +83,7 @@
   repeats), all of them are kept and not extended, and only non-full MEMs within gene intervals are extended: only explanations crossing annotated introns (+2) can beat them.
   Previously enumeration was in genomic coordinate order and stopped at the limit: the spliced Gapdh mate came after more than 32 pseudogene copies and was never enumerated,
   and the pair became a multimapper among pseudogenes or unmapped (WT_1: of 14,826 pairs uniquely mapped to Gapdh by STAR, the aligner's Gapdh count rose from 10,430 to 12,468).
-- Tiers: exact tier first; only when there is no exact explanation (and not over the limit, not repetitive) or only fragment-chain explanations, the tolerant tier runs on the same seeds:
+- Tiers: exact tier first; only when there is no exact explanation (and not over the limit) or only fragment-chain explanations, the tolerant tier runs on the same seeds:
   one mismatch (≥ 8 exact bases on each side within the mismatched block, so site keys stay exact) and/or end clipping (each mate ≥ 32% aligned, the pair ≥ 66%, see section 4),
   keeping only the explanations with the smallest penalty (mismatch 2 points + clipped bases, within 1 point). Reads with exactly one N go straight to the tolerant tier.
   A mismatch near a read end only needs ≥ 2 exact bases after it (`MM_TAIL`; E = 8 is used only next to junctions, where a mismatch makes the site ambiguous): whether the last t bases

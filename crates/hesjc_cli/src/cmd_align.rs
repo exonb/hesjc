@@ -225,7 +225,9 @@ pub(crate) struct AlignArgs {
     max_me: usize,
     #[arg(long, default_value_t = 32)]
     max_expl: usize,
-    #[arg(long, default_value_t = 2000)]
+    /// a 32-base window found at more places than this tells nothing and is skipped; a mate with such windows only is looked for
+    /// next to the other mate
+    #[arg(long, default_value_t = 64)]
     max_hits: usize,
     #[arg(long, default_value_t = 200000)]
     max_work: usize,

@@ -1018,7 +1018,7 @@ pub(crate) fn codes(s: &[u8]) -> (Vec<u32>, Vec<u32>) {
 pub static T_SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub static T_ENUM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Tiers: exact (L0) first; only when that finds nothing (and the read is not capped or repetitive),
+/// Tiers: exact (L0) first; only when that finds nothing (and the read is not capped),
 /// the tolerant tier: one mismatch (>= E exact bases on both sides inside its block) and/or clipped
 /// ends, at least 66% of the read aligned; only the least penalised explanations are kept
 /// (penalty 2 per mismatch + clipped bases, those within 1 of the best). A read with exactly one N
@@ -1042,6 +1042,11 @@ pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]
     }
     // the seeds (anchored exact blocks) are shared by all tiers
     let mut sd = first.unwrap_or_else(|| seed(r, cfg, &s, false));
+    // no window tells anything: a repeat, placed (if at all) next to the other mate (pair.rs). A read with some skipped windows
+    // is mapped from the others: every exact placement of the whole read holds all its windows, the telling ones included
+    if sd.repeat_skipped && sd.mems.iter().all(|m| m.is_empty()) {
+        return MateResult { repeat_skipped: true, n, ..Default::default() };
+    }
     // new microexons (exact, strict, see me_strict) are their own tier: taken only when the read has no other
     // exact explanation and no clean one-mismatch one (one mismatch is far likelier than a new canonical exon
     // that fits by chance inside an intron), before clipped tolerant explanations
@@ -1067,7 +1072,7 @@ pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]
             let overflow = t.overflow | cap_expl(an, &mut expl, cfg.max_expl);
             return MateResult { expl, overflow, repeat_skipped: r0.repeat_skipped, tier: true, n, ..Default::default() };
         }
-        if !r0.expl.is_empty() || r0.overflow || r0.repeat_skipped {
+        if !r0.expl.is_empty() || r0.overflow {
             return MateResult { n, ..r0 };
         }
     }
@@ -1076,7 +1081,7 @@ pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]
     let mut t = enumerate(r, an, mo, cfg, &s, &sd, cfg.tol, npos, true);
     // nothing covers the whole read: the exact stretches may lie between the seeded windows (a junction and a variant in a 75 nt
     // read leave 32-38 nt), so once more from every window. Only these reads pay for it
-    if cfg.tol && !t.overflow && !t.repeat_skipped && !t.expl.iter().any(|e| whole(&e.blocks, s.len())) {
+    if cfg.tol && !t.overflow && !t.expl.iter().any(|e| whole(&e.blocks, s.len())) {
         sd = seed(r, cfg, &s, true);
         t = enumerate(r, an, mo, cfg, &s, &sd, cfg.tol, npos, true);
     }
@@ -1089,7 +1094,7 @@ pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]
         return MateResult { expl: me, n, ..t };
     }
     t.expl = tol;
-    if t.expl.is_empty() && !t.overflow && !t.repeat_skipped && cfg.tol && cfg.loose {
+    if t.expl.is_empty() && !t.overflow && cfg.tol && cfg.loose {
         let mut expl = loose(r, an, cfg, &s, &sd);
         let mut wide_tier = false;
         if expl.is_empty() {
