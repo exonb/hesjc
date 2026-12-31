@@ -421,6 +421,10 @@ impl Annot {
         let i = ex.partition_point(|x| x.1 <= s);
         i < ex.len() && ex[i].0 < e
     }
+    /// does an annotated intron of any gene start or end at a position of lo..=hi
+    pub(crate) fn site_in(&self, lo: u32, hi: u32) -> bool {
+        [&self.lsites, &self.rsites].iter().any(|x| x.from(lo).first().is_some_and(|x| x.0 <= hi))
+    }
     /// is e an annotated intron start of any gene
     pub(crate) fn any_l(&self, e: u32) -> bool {
         self.lsites.any(e)

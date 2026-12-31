@@ -317,17 +317,41 @@ fn rescue(c: &Ctx, anchor: &Aln, mate: &MateIn) -> Option<Expl> {
     }
     diags.sort_unstable();
     diags.dedup();
-    // ungapped on each diagonal, and two diagonals joined by an indel (left one first)
-    let mut cand: Vec<(i64, i64)> = vec![];
-    for (i, &d) in diags.iter().enumerate() {
-        cand.push((d, d));
-        for &d2 in diags[i + 1..].iter().take_while(|&&d2| d2 - d <= crate::search::WIDE_GAP) {
-            cand.extend([(d, d2), (d2, d)]);
-        }
-    }
     // the pair's mismatches as STAR counts them, at most WIDE_MM
     let budget = (crate::search::WIDE_MM as i32 - anchor.nm_non).max(0) as usize;
     let min_map = (n * 66).div_ceil(100);
+    // the read's bases equal to the genome's on a diagonal: without a junction no placement on it matches more, and a chance
+    // diagonal has a quarter of them. Next to an annotated site (a junction may lead elsewhere) or the genome's start: all
+    let words: Vec<u64> = q.chunks(32).map(|x| x.iter().rev().fold(0, |w, &b| (w << 2) | (b & 3) as u64)).collect();
+    let same = |d: i64| -> usize {
+        if d < 0 || c.an.site_in(d as u32, (d + n as i64) as u32) {
+            return n;
+        }
+        let miss: u32 = words
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| {
+                let x = w ^ c.ix.word(d as usize + 32 * i);
+                let k = (n - 32 * i).min(32);
+                ((x | (x >> 1)) & 0x5555_5555_5555_5555 & (!0 >> (64 - 2 * k))).count_ones()
+            })
+            .sum();
+        n - miss as usize
+    };
+    let eq: Vec<usize> = diags.iter().map(|&d| same(d)).collect();
+    let need = min_map.saturating_sub(budget);
+    // ungapped on each diagonal, and two diagonals joined by an indel (left one first)
+    let mut cand: Vec<(i64, i64)> = vec![];
+    for (i, &d) in diags.iter().enumerate() {
+        if eq[i] >= need {
+            cand.push((d, d));
+        }
+        for (&d2, &e2) in diags[i + 1..].iter().zip(&eq[i + 1..]).take_while(|x| x.0 - d <= crate::search::WIDE_GAP) {
+            if eq[i] + e2 >= need {
+                cand.extend([(d, d2), (d2, d)]);
+            }
+        }
+    }
     // on each diagonal the best ungapped segment, continued through annotated introns (`loose_on`): a mate that crosses a junction
     // and carries a variant has no exact 32-mer to seed from, but its mate places it
     let mut best: Option<(i32, Expl)> = None;

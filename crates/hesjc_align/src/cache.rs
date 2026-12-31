@@ -46,7 +46,7 @@ pub(crate) fn seq_key(s: &[u8], k: &mut Vec<u8>) {
 pub(crate) type Cache = HashMap<&'static [u8], &'static [u8], he_hash::Build>;
 pub(crate) const CACHE_MAGIC: &[u8; 4] = b"MEFC";
 /// bump whenever map_read can give a different result for the same inputs
-pub(crate) const CACHE_VERSION: u32 = 25;
+pub(crate) const CACHE_VERSION: u32 = 26;
 
 pub(crate) fn fnv(h: u64, b: &[u8]) -> u64 {
     b.iter().fold(h, |h, &x| (h ^ x as u64).wrapping_mul(0x100000001b3))

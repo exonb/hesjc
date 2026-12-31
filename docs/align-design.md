@@ -73,6 +73,12 @@
   Against STAR on the same 0.2 M pairs, pairs only STAR places uniquely that stay unmapped here: sorted brain cells (mostly unspliced reads), 150 nt 5364 → 2480, poly(A) RNA 1865 → 1524,
   total RNA 2076 → 1256; the same place among the pairs unique in both 99.71 → 99.67 %, 99.74 → 99.73 %, 99.37 → 99.28 %; CPU time of the search −46 %, −37 %, −63 %.
   The first set single-end: 6291 → 2069. A limit of 32 gives the same within 0.1 % of the pairs, so it is not a tuned number.
+- Blocks not enumerated: an exact block inside a longer exact block of another place (in read coordinates) marks a copy with a mismatch where the other has none; if that copy is
+  better elsewhere in the read it has a block there that reaches past the longer one. Not applied where an annotated site lies within the read's span: the exon beyond it may hold < 32
+  bases of the read and so no block of its own, and a processed pseudogene holds both (without this exception 99.73 → 99.14 % of the poly(A) pairs unique in both were at STAR's place).
+- Dense seeding (a window at every base) runs only when every explanation leaves ≥ 32 bases open: it can add nothing but an exact stretch of ≥ 32. It used to run for any clipped base;
+  a template-switching library (3 untemplated bases at the start of mate 2, 93 % of its mates clipped) sent 63 % of its sequences there, half of the search time. Results the same.
+- CPU time of the search on the three sets, build 2844 → now: 47.1 → 14.6 s, 14.7 → 7.8 s, 23.2 → 6.7 s; at STAR's place 99.70, 99.73, 99.28 %.
 - The former full 16-mer index (29 GB, intersecting two 16-mer lists) and the step-8 sampled index were removed: output is identical,
   and the minimizer index is fastest (2M mouse pairs: 9.4 s; full index 13.6 s; sampled 14.7 s).
 - Take the MEM of each diagonal and enumerate left/right continuations recursively from it (`Ctx::left/right`): annotated sites by XOR comparison of 16-base codes,

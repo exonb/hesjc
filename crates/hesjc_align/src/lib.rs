@@ -170,6 +170,23 @@ struct Kmers {
     bits: &'static [u64],
     pos: &'static [u32],
     heavy: he_hash::AHashMap<u32, u32>,
+    /// a bit per hash of the codes in `heavy`: nearly every 16-mer of a read is not there, and this tells it from the L2 cache
+    sieve: Vec<u64>,
+}
+
+const SIEVE_BITS: u32 = 21;
+#[inline]
+fn sieve_at(code: u32) -> (usize, u32) {
+    let h = code.wrapping_mul(0x9E37_79B1) >> (32 - SIEVE_BITS);
+    ((h >> 6) as usize, h & 63)
+}
+fn sieve(heavy: &he_hash::AHashMap<u32, u32>) -> Vec<u64> {
+    let mut v = vec![0u64; 1 << (SIEVE_BITS - 6)];
+    for &c in heavy.keys() {
+        let (i, b) = sieve_at(c);
+        v[i] |= 1 << b;
+    }
+    v
 }
 
 /// Read-only index: genome plus (unless opened genome-only) the minimizer table.
@@ -209,8 +226,8 @@ impl Index {
             let (base, bits, pos) = (map("k16m.base")?, map("k16m.bits")?, map("k16m.pos")?);
             ensure!(base.len() == (NCODE / 64 + 1) * 4, "k16m.base size mismatch");
             ensure!(bits.len() == ((NCODE + pos.len() / 4) / 64 + 2) * 8, "k16m.bits size mismatch");
-            let heavy = std::fs::read(dir.join("k16m.heavy"))?.chunks_exact(8).map(|b| (u32::from_le_bytes(b[..4].try_into().unwrap()), u32::from_le_bytes(b[4..].try_into().unwrap()))).collect();
-            ix.km = Some(Kmers { base: u32s(&base), bits: u64s(&bits), pos: u32s(&pos), heavy });
+            let heavy: he_hash::AHashMap<u32, u32> = std::fs::read(dir.join("k16m.heavy"))?.chunks_exact(8).map(|b| (u32::from_le_bytes(b[..4].try_into().unwrap()), u32::from_le_bytes(b[4..].try_into().unwrap()))).collect();
+            ix.km = Some(Kmers { base: u32s(&base), bits: u64s(&bits), pos: u32s(&pos), sieve: sieve(&heavy), heavy });
             ix._own.extend([base, bits, pos]);
         }
         Ok(ix)
@@ -232,11 +249,13 @@ impl Index {
             let (ss, sh) = open(he_ref::SEED)?;
             let b = he_ref::schema::seed::read(&sh, &ss).map_err(|e| bad(he_ref::SEED, e))?;
             let as_static = |v: &[u32]| u32s(bytes_of(v));
+            let heavy = b.heavy.code.iter().copied().zip(b.heavy.count.iter().copied()).collect();
             let km = Kmers {
                 base: as_static(b.base.n),
                 bits: u64s(bytes_of(b.bits.w)),
                 pos: as_static(b.pos.pos),
-                heavy: b.heavy.code.iter().copied().zip(b.heavy.count.iter().copied()).collect(),
+                sieve: sieve(&heavy),
+                heavy,
             };
             ensure!(km.base.len() == NCODE / 64 + 1 && km.bits.len() == (NCODE + km.pos.len()) / 64 + 2, "{}: table sizes do not fit", sp.display());
             ix.km = Some(km);
@@ -289,7 +308,12 @@ impl Index {
     /// Whole-genome count of the 16-mer `code`: exact from HEAVY_MIN on, 0 below it.
     #[inline]
     pub fn count(&self, code: u32) -> u32 {
-        self.km().heavy.get(&code).copied().unwrap_or(0)
+        let k = self.km();
+        let (i, b) = sieve_at(code);
+        if (k.sieve[i] >> b) & 1 == 0 {
+            return 0;
+        }
+        k.heavy.get(&code).copied().unwrap_or(0)
     }
     /// Minimizer order key of the 16-mer `code`.
     #[inline]

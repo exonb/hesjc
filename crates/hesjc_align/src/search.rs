@@ -1079,9 +1079,9 @@ pub(crate) fn map_read_on(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, seq: &[u8]
     // one more pass for the rest: the tolerant tier and, on its paths that are still exact, the microexon
     // tier's lookups of exons shorter than the motif key (one enumeration instead of three)
     let mut t = enumerate(r, an, mo, cfg, &s, &sd, cfg.tol, npos, true);
-    // nothing covers the whole read: the exact stretches may lie between the seeded windows (a junction and a variant in a 75 nt
+    // a window's length or more is left open: exact stretches may lie between the seeded windows (a junction and a variant in a 75 nt
     // read leave 32-38 nt), so once more from every window. Only these reads pay for it
-    if cfg.tol && !t.overflow && !t.expl.iter().any(|e| whole(&e.blocks, s.len())) {
+    if cfg.tol && !t.overflow && t.expl.iter().all(|e| open(&e.blocks, s.len()) >= W) {
         sd = seed(r, cfg, &s, true);
         t = enumerate(r, an, mo, cfg, &s, &sd, cfg.tol, npos, true);
     }
@@ -1712,6 +1712,18 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
     let n = s.len();
     let min_map = (n * MATE_MAP).div_ceil(100);
     let mut lim = cfg.max_expl;
+    // reach[a]: how far (forward read coordinates) an exact block of either strand that starts at or before a goes
+    let on_read = |si: usize, a: usize, z: usize| if si == 0 { (a, z) } else { (n - z, n - a) };
+    let mut reach = vec![0usize; n + 1];
+    for (si, m) in sd.mems.iter().enumerate() {
+        for &((_, rl), (rr, _, _)) in m {
+            let (a, z) = on_read(si, rl, rr);
+            reach[a] = reach[a].max(z);
+        }
+    }
+    for a in 1..=n {
+        reach[a] = reach[a].max(reach[a - 1]);
+    }
     for (si, (is_rc, s)) in [(false, s), (true, &rcs[..])].into_iter().enumerate() {
         let (fc, bc) = &sd.strands[si];
         let mems = &sd.mems[si];
@@ -1741,6 +1753,13 @@ pub(crate) fn enumerate(r: &Ref, an: &Annot, mo: &Motif, cfg: &Cfg, s: &[u8], sd
         for (i, &((d, rl), (rr, max_start, min_end))) in mems.iter().enumerate() {
             let outside = !an.in_locus((d + rl as i64) as u32);
             if capped && ((rl == 0 && rr == n) || outside) {
+                continue;
+            }
+            // a block inside a longer one of another place: this copy has a mismatch where that one has none. Where it does better
+            // the read has a block of it that reaches past the longer one, and it is enumerated from there. Not next to an annotated
+            // site: the exon beyond it may hold too few bases of the read for a block of its own (a processed pseudogene holds both)
+            let (a, z) = on_read(si, rl, rr);
+            if (reach[a] > z || (a > 0 && reach[a - 1] >= z)) && !an.site_in(d.max(0) as u32, (d + n as i64) as u32) {
                 continue;
             }
             let mut ends = [false; 2];
@@ -2042,6 +2061,12 @@ fn extend_ends(r: &Ref, s: &[u8], e: &mut Expl) {
             e.xmm += m as u8;
         }
     }
+}
+
+/// Bases of the read outside the blocks (its clipped ends).
+fn open(b: &[Block], n: usize) -> usize {
+    let l = b[b.len() - 1];
+    b[0].q as usize + n - (l.q as usize + l.len as usize)
 }
 
 /// The blocks cover the whole read (no clipped end).
