@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(crate) enum AlignCmd {
-    /// paired (or, without --r2, single-end) FASTQ, or an unaligned SRA run read directly (--sra), aligned to the genome: PREFIX.sjc
+    /// paired (or, without --r2, single-end) FASTQ, or an SRA run read directly (--sra), aligned to the genome: PREFIX.sjc
     /// (the tables of a scan of the alignments, made as they leave the sort: no BAM is needed), PREFIX.ReadsPerGene.tab, the
     /// microexon table PREFIX.me.tsv and PREFIX.summary.tsv. Raw reads are fine: poly(G) tails and adapters are cut in memory as fastp
     /// does (PREFIX.trim.csv, PREFIX.insert.csv). A BAM only when asked for (--bam coord)
@@ -77,7 +77,7 @@ pub(crate) struct Reads {
     /// mate 2; without it the reads are single-end
     #[arg(long)]
     r2: Option<PathBuf>,
-    /// an unaligned SRA run (.sra) read directly, without fasterq-dump: pairs or single reads by its layout. Repeated: the runs of
+    /// an SRA run (.sra) read directly, without fasterq-dump: pairs or single reads by its layout. Repeated: the runs of
     /// one library, read one after the other (all paired or all single-end)
     #[arg(long, conflicts_with_all = ["r1", "r2"])]
     sra: Vec<PathBuf>,

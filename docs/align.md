@@ -3,7 +3,7 @@
 Reads to `.sjc` without a BAM file. `hesjc align` aligns paired (or single-end) RNA-seq reads to a genome with annotated genes and
 scans its alignments into a `.sjc` as they leave the sort, in the same process. The `.sjc` is the one a scan of the
 coordinate-sorted BAM of those alignments would give, table for table. The reads can be raw: poly(G) tails and adapters are cut in
-memory and the pairs fastp would drop are dropped, as fastp's defaults. An unaligned SRA run (`.sra`) is read directly, without the
+memory and the pairs fastp would drop are dropped, as fastp's defaults. An SRA run (`.sra`) is read directly, without the
 NCBI tools.
 
 The aligner explains every read by the annotated loci (exons, introns) and the genome, and finds microexons inside introns. Its
@@ -110,6 +110,8 @@ Do not give such reads to `minimap2 -uf` as they come: half of them are antisens
 
 ## SRA runs
 
-Runs are read with the decoder of hetools (`he_sra`): the archive of an unaligned run with its bases, qualities and spot layout.
-Aligned runs (cSRA) and SRA Lite (no qualities) are refused with a message; take the FASTQ of those.
+Runs are read with the decoder of hetools (`he_sra`): the archive with its bases, qualities and spot layout.
+Aligned runs (cSRA, from a submitted BAM) keep a read as its differences to reference sequences; those that are not in the `.sra` are
+files named by accession (`NC_000067.6`) that must lie beside it, where `prefetch` puts them. SRA Lite (no qualities) is refused
+with a message; take the FASTQ of those.
 A run can be fetched from NCBI's open bucket, `https://sra-pub-run-odp.s3.amazonaws.com/sra/RUN/RUN`.

@@ -23,7 +23,7 @@ const THREADS: usize = 4;
 pub enum Input<'a> {
     /// FASTQ (gzip or plain): mate 1, mate 2 (None: single-end; mate 2 is empty and never mapped or written)
     Fastq(&'a Path, Option<&'a Path>),
-    /// unaligned SRA runs of one library read directly (he_sra), one after the other, and whether their spots are pairs
+    /// SRA runs of one library read directly (he_sra), one after the other, and whether their spots are pairs
     Sra(&'a [PathBuf], bool),
 }
 
