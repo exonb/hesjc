@@ -100,6 +100,13 @@ name = "he_cli"
 version = "0.1.0"
 
 [[package]]
+name = "he_crypt"
+version = "0.1.0"
+dependencies = [
+ "he_hash",
+]
+
+[[package]]
 name = "he_csv"
 version = "0.1.0"
 
@@ -194,7 +201,8 @@ dependencies = [
 name = "he_http"
 version = "0.1.0"
 dependencies = [
- "anyhow",
+ "he_crypt",
+ "he_hash",
 ]
 
 [[package]]
