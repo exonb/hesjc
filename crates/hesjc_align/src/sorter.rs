@@ -87,7 +87,7 @@ impl Sorter {
         self.settle()?;
         let p = self.prefix.with_extension(format!("sort{}.tmp", self.runs.len()));
         // temporary runs are read once, by the merge: the fastest level (the output keeps its own)
-        let (mut keys, bufs, bytes, n) = (std::mem::take(&mut self.keys), std::mem::take(&mut self.bufs), self.bytes, self.runs.len());
+        let (mut keys, bufs) = (std::mem::take(&mut self.keys), std::mem::take(&mut self.bufs));
         self.bytes = 0;
         self.writing = Some(std::thread::spawn(move || -> Result<Run> {
             let mut f = std::io::BufWriter::with_capacity(1 << 24, std::fs::File::create(&p).with_context(|| format!("creating {}", p.display()))?);
@@ -100,7 +100,6 @@ impl Sorter {
             // a complete BGZF file: its reader (he_zip) checks the end-of-file marker
             f.write_all(&bam::EOF)?;
             f.flush()?;
-            eprintln!("[align] sort: run {n} written ({:.1} GB raw)", bytes as f64 / 1e9);
             Ok(Run { path: p, segs })
         }));
         Ok(())
@@ -147,7 +146,12 @@ impl Sorter {
         let ranges: Vec<(u64, Option<u64>)> = (0..bounds.len()).map(|i| (bounds[i], bounds.get(i + 1).copied())).collect();
         let runs = &self.runs;
         // ranges in windows of the pool's width, handed out in order
-        for win in ranges.chunks(w) {
+        let mut told = t1;
+        for (i, win) in ranges.chunks(w).enumerate() {
+            if i == 0 || told.elapsed().as_secs() >= 5 {
+                told = std::time::Instant::now();
+                eprintln!("[align] all aligned; sorting and writing {:.0} GB, {}%", total as f64 / 1e9, 100 * i * w / ranges.len());
+            }
             let parts: Vec<Result<Vec<u8>>> = he_par::map(win, |&(lo, hi)| merge_range(runs, &files, lo, hi));
             for p in parts {
                 out(p?)?;

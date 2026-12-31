@@ -40,6 +40,12 @@ impl<'a> Input<'a> {
             Input::Sra(_, p) => *p,
         }
     }
+    /// pairs (reads) in the input, at most `max`; None: not known before it is read (FASTQ)
+    pub fn total(&self, max: Option<u64>) -> Option<u64> {
+        let Input::Sra(p, _) = self else { return None };
+        let n = p.iter().map(|x| he_sra::Run::open(x).ok().map(|r| (r.spots().1 - r.spots().0) as u64)).sum::<Option<u64>>()?;
+        Some(n.min(max.unwrap_or(u64::MAX)))
+    }
     /// the files read
     pub fn files(&self) -> Vec<&'a Path> {
         match *self {

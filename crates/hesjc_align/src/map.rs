@@ -119,6 +119,8 @@ struct Fresh {
 
 /// A batch of pairs after the pairing stage (trimmed when asked) with the keys of its mates.
 struct Paired {
+    /// pairs of the input up to the end of this batch, those the filters drop included
+    seen: u64,
     pairs: Vec<crate::reads::Pair>,
     keys: crate::reads::Keys,
 }
@@ -126,6 +128,8 @@ struct Paired {
 /// One batch travelling through the stages.
 struct Job {
     id: u64,
+    /// `Paired::seen`
+    seen: u64,
     /// (name, seq1, seq2, qual1, qual2)
     pairs: Vec<crate::reads::Pair>,
     /// sample-wide dense id of each mate's sequence (single-end: mate 2 = mate 1); a batch's new ids are given
@@ -227,6 +231,8 @@ struct Emit<'a> {
     /// gene counts (ReadsPerGene): the annotation has transcripts.tsv
     count: bool,
     t1: std::time::Instant,
+    /// pairs in the input, when that is known beforehand
+    total: Option<u64>,
 }
 
 /// where a batch's BAM records go: the writer of the unsorted BAM, the sort (coordinate BAM, .sjc), both or neither
@@ -410,20 +416,37 @@ fn emit_sink(e: &Emit, c: &mut Collected, x: Emitted, wtx: &std::sync::mpsc::Syn
         t.send(bufs).map_err(|_| anyhow::anyhow!("BAM writer stopped"))?;
     }
     c.idx += job.pairs.len() as u64;
+    let seen = job.seen;
     // the batch (reads, records) is freed elsewhere: the sink is the stage everything waits for
     std::thread::spawn(move || drop((job, memo)));
     let el = e.t1.elapsed().as_secs_f64();
     let (rss, hwm) = rss_gb();
     let unit = if se { "reads" } else { "pairs" };
-    eprintln!("[align] {} {unit}, {el:.1}s, {:.0} {unit}/s, rss {rss:.1} GB (peak {hwm:.1})", c.idx, c.idx as f64 / el);
+    // read of the input so far; the count and the speed are of the pairs the filters pass
+    let (of, left) = match e.total.filter(|&t| t > 0) {
+        Some(t) => {
+            let f = (seen as f64 / t as f64).min(1.0);
+            (format!("{:.0}% of {:.1} M {unit}, ", (100.0 * f).floor(), t as f64 / 1e6), format!(", {} left", span(el * (1.0 - f) / f)))
+        }
+        None => Default::default(),
+    };
+    eprintln!("[align] {of}{:.1} M aligned in {}, {:.0} {unit}/s{left}, memory {rss:.1} GB (peak {hwm:.1})", c.idx as f64 / 1e6, span(el), c.idx as f64 / el);
     Ok(())
 }
 
-/// (current, peak) resident memory in GB (Linux; 0 elsewhere)
+/// (current, peak) resident memory in GB
 fn rss_gb() -> (f64, f64) {
-    let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let kb = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok()).unwrap_or(0.0);
-    (kb("VmRSS:") / 1e6, kb("VmHWM:") / 1e6)
+    let (a, b) = he_par::rss().unwrap_or_default();
+    (a as f64 / 1e9, b as f64 / 1e9)
+}
+
+/// a time for the eye: 45 s, 12 min, 1 h 05 min
+fn span(s: f64) -> String {
+    match s as u64 {
+        x @ 0..=99 => format!("{x} s"),
+        x @ 100..=5999 => format!("{} min", x.div_ceil(60)),
+        x => format!("{} h {:02} min", x / 3600, x % 3600 / 60),
+    }
 }
 
 pub fn run(o: &RunOpts) -> Result<()> {
@@ -475,7 +498,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
         }
     }
     let cache = &cache_owned;
-    eprintln!("[align] loaded in {:.1}s, rss {:.1} GB", t0.elapsed().as_secs_f64(), rss_gb().0);
+    eprintln!("[align] loaded in {:.1}s, memory {:.1} GB", t0.elapsed().as_secs_f64(), rss_gb().0);
     let t1 = std::time::Instant::now();
     let src = crate::reads::source(&o.input, o.max_pairs)?;
     // per-read table writer (no file with --reads none)
@@ -533,7 +556,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
     // bytes / count of all results ever stored (prepare estimates the memo size from them)
     let (out_bytes, out_n) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
     let (out_bytes, out_n) = (&out_bytes, &out_n);
-    let em = Emit { o, r: rr, an, count, t1 };
+    let em = Emit { o, r: rr, an, count, t1, total: o.input.total(o.max_pairs) };
     let em = &em;
     // a batch holds a token from mapping until the sink has emitted it: at most IN_FLIGHT
     // batches (with their reads and results) exist at any time
@@ -682,8 +705,10 @@ pub fn run(o: &RunOpts) -> Result<()> {
         let prep = &mut prep;
         let pairer = scope.spawn(move || -> Result<()> {
             let mut w = std::time::Instant::now();
+            let mut seen = 0;
             for b in src {
                 let mut pairs = b?;
+                seen += pairs.len() as u64;
                 st.pair_in.fetch_add(w.elapsed().as_nanos() as u64, RLX);
                 let tt = std::time::Instant::now();
                 if let Some(s) = &o.solo {
@@ -691,7 +716,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
                 }
                 let keys = prep.batch(&mut pairs).passed(&mut pairs);
                 st.p_trim.fetch_add(tt.elapsed().as_nanos() as u64, RLX);
-                if pair_tx.send(Paired { pairs, keys }).is_err() {
+                if pair_tx.send(Paired { seen, pairs, keys }).is_err() {
                     break;
                 }
                 w = std::time::Instant::now();
@@ -704,7 +729,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
         let mut id: u64 = 0;
         let res = (|| -> Result<()> {
             let mut w = std::time::Instant::now();
-            for Paired { pairs, keys } in pair_rx.iter() {
+            for Paired { seen, pairs, keys } in pair_rx.iter() {
                 st.prep_in.fetch_add(w.elapsed().as_nanos() as u64, RLX);
                 let busy = std::time::Instant::now();
                 let td = std::time::Instant::now();
@@ -733,7 +758,7 @@ pub fn run(o: &RunOpts) -> Result<()> {
                 st.p_dict.fetch_add(td.elapsed().as_nanos() as u64, RLX);
                 st.prep_work.fetch_add(busy.elapsed().as_nanos() as u64, RLX);
                 let ws = std::time::Instant::now();
-                map_tx.send(Job { id, pairs, ids, miss, mkeys, first, looked, reset }).map_err(|_| anyhow::anyhow!("mapper stopped"))?;
+                map_tx.send(Job { id, seen, pairs, ids, miss, mkeys, first, looked, reset }).map_err(|_| anyhow::anyhow!("mapper stopped"))?;
                 st.prep_out.fetch_add(ws.elapsed().as_nanos() as u64, RLX);
                 id += 1;
                 w = std::time::Instant::now();
