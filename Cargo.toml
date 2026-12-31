@@ -24,7 +24,7 @@ he_gpu = { path = "../hetools/crates/algo/he_gpu" }
 he_zip = { path = "../hetools/crates/base/he_zip" }
 he_h5 = { path = "../hetools/crates/base/he_h5" }
 he_nbglm = { path = "../hetools/crates/algo/he_nbglm" }
-he_http = { path = "../hetools/crates/he_http" }
+he_http = { path = "../hetools/crates/net/he_http" }
 he_csv = { path = "../hetools/crates/base/he_csv" }
 he_yml = { path = "../hetools/crates/base/he_yml" }
 he_template = { path = "../hetools/crates/base/he_template" }
