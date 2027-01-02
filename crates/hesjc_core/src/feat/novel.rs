@@ -1,5 +1,5 @@
 //! Novel (unannotated) exon discovery with a coverage-peak test.
-use super::junction::JFeat;
+use super::cov::Mask;
 use super::{ChromCov, FeatParams, Masks};
 use crate::indexer::jcdb::JcDb;
 use he_hash::AHashMap;
@@ -57,7 +57,6 @@ impl NovelExon {
 /// estimate the far boundary of an exon that starts (`dir = 1`) or ends (`dir = -1`) at `x0`.
 /// Returns the boundary, or None for open / annotated-extension / uncovered candidates.
 fn estimate(cc: &ChromCov, m: &Masks, st: u8, x0: i64, dir: i64, p: &FeatParams) -> Option<i64> {
-    const RUN: usize = 20;
     let len = p.novel_max_len + RUN as i64;
     let (a, b) = if dir > 0 { (x0, x0 + len) } else { (x0 - len, x0) };
     if a < 0 {
@@ -113,62 +112,119 @@ fn peak(cc: &ChromCov, m: &Masks, s: i64, e: i64, p: &FeatParams) -> (Vec<f32>, 
     (depth, fold, n)
 }
 
-/// Novel exon candidates of one chromosome. [FT-N1..FT-N7]
-pub fn chrom__novel(db: &JcDb, cid: u32, jf: &[JFeat], cc: &ChromCov, m: &Masks, p: &FeatParams) -> Vec<NovelExon> {
-    // candidate ends by strand: right ends (exon starts at je), left ends (exon ends at js)
-    let mut starts: AHashMap<(u8, i64), Vec<(i64, i64)>> = AHashMap::new();
-    let mut ends: AHashMap<(u8, i64), Vec<(i64, i64)>> = AHashMap::new();
-    let mut reads: AHashMap<(i64, i64), f64> = AHashMap::new();
-    for f in jf {
-        // stranded samples: only reads compatible with the junction's gene strand count
-        let r = if p.strand_check { f.ev.reads_on(f.strand) } else { f.ev.reads };
-        if r < p.novel_min_reads || f.ev.positions < 2 {
-            continue;
+/// An exon between two junction ends: (strand, start, end)
+type Both = (u8, i64, i64);
+/// An end without its other: (strand, position, 1: the exon begins there, -1: it ends there)
+type Open = (u8, i64, i64);
+
+/// The ends of the novel exons of a chromosome, from its junctions alone.
+pub struct Ends {
+    /// by (strand, je) the junctions after which an exon begins, by (strand, js) those before which one ends
+    starts: AHashMap<(u8, i64), Vec<(i64, i64)>>,
+    ends: AHashMap<(u8, i64), Vec<(i64, i64)>>,
+    reads: AHashMap<(i64, i64), f64>,
+    /// by begin
+    both: Vec<Both>,
+    /// by position
+    open: Vec<Open>,
+    /// the stretches the candidates can take, merged
+    taken: Mask,
+}
+
+/// positions a run of low coverage takes (`estimate`)
+const RUN: usize = 20;
+
+/// the stretch an open end is read in
+fn span(x: &Open, p: &FeatParams) -> (i64, i64) {
+    let len = p.novel_max_len + RUN as i64;
+    if x.2 > 0 { (x.1, x.1 + len) } else { (x.1 - len, x.1) }
+}
+
+impl Ends {
+    /// [FT-N1..FT-N3] `strand`: of every junction
+    pub fn of(juncs: &[((i64, i64), super::JEvidence)], strand: &[u8], m: &Masks, p: &FeatParams) -> Ends {
+        // candidate ends by strand: right ends (exon starts at je), left ends (exon ends at js)
+        let mut starts: AHashMap<(u8, i64), Vec<(i64, i64)>> = AHashMap::new();
+        let mut ends: AHashMap<(u8, i64), Vec<(i64, i64)>> = AHashMap::new();
+        let mut reads: AHashMap<(i64, i64), f64> = AHashMap::new();
+        for (&((js, je), ref ev), &st) in juncs.iter().zip(strand) {
+            // stranded samples: only reads compatible with the junction's gene strand count
+            let r = if p.strand_check { ev.reads_on(st) } else { ev.reads };
+            if r < p.novel_min_reads || ev.positions < 2 {
+                continue;
+            }
+            let mk = m.strand(st);
+            reads.insert((js, je), r);
+            if !mk.contains(je) {
+                starts.entry((st, je)).or_default().push((js, je));
+            }
+            if !mk.contains(js - 1) {
+                ends.entry((st, js)).or_default().push((js, je));
+            }
         }
-        let mk = m.strand(f.strand);
-        reads.insert((f.js, f.je), r);
-        if !mk.contains(f.je) {
-            starts.entry((f.strand, f.je)).or_default().push((f.js, f.je));
+        // mutual nearest pairs per strand
+        let (mut both, mut open): (Vec<Both>, Vec<Open>) = (Vec::new(), Vec::new());
+        for st in [b'+', b'-', b'.'] {
+            let mut a: Vec<i64> = starts.keys().filter(|k| k.0 == st).map(|k| k.1).collect();
+            let mut d: Vec<i64> = ends.keys().filter(|k| k.0 == st).map(|k| k.1).collect();
+            a.sort_unstable();
+            d.sort_unstable();
+            let mut paired_a = vec![false; a.len()];
+            let mut paired_d = vec![false; d.len()];
+            for (i, &x) in a.iter().enumerate() {
+                let k = d.partition_point(|&y| y <= x);
+                if k >= d.len() || d[k] - x > p.novel_max_len {
+                    continue;
+                }
+                let y = d[k];
+                // nearest start left of y must be x
+                let ka = a.partition_point(|&z| z < y);
+                if ka == 0 || a[ka - 1] != x {
+                    continue;
+                }
+                if m.strand(st).overlaps(x, y) {
+                    continue;
+                }
+                paired_a[i] = true;
+                paired_d[k] = true;
+                both.push((st, x, y));
+            }
+            open.extend(a.iter().zip(&paired_a).filter(|x| !x.1).map(|(&x, _)| (st, x, 1)));
+            open.extend(d.iter().zip(&paired_d).filter(|x| !x.1).map(|(&y, _)| (st, y, -1)));
         }
-        if !mk.contains(f.js - 1) {
-            ends.entry((f.strand, f.js)).or_default().push((f.js, f.je));
-        }
+        both.sort_unstable_by_key(|x| (x.1, x.2, x.0));
+        open.sort_unstable_by_key(|x| (span(x, p).0, x.1, x.0));
+        let taken = Mask::new(both.iter().map(|x| (x.1, x.2)).chain(open.iter().map(|x| span(x, p))).collect());
+        Ends { starts, ends, reads, both, open, taken }
     }
-    // mutual nearest pairs per strand
-    let mut cands: Vec<(u8, i64, i64, u8, Vec<(i64, i64)>, Vec<(i64, i64)>)> = Vec::new();
+    /// The first position from `x` on that no candidate crosses
+    pub fn clear(&self, x: i64) -> i64 {
+        self.taken.within(x, x + 1).next().map_or(x, |_| self.taken.end_over(x))
+    }
+    /// The candidates inside [lo, hi), which none crosses
+    pub fn within(&self, lo: i64, hi: i64) -> (&[Both], &[Open]) {
+        let on = |v: i64| v >= lo && v < hi;
+        let (a, b) = (self.both.partition_point(|x| x.1 < lo), self.both.partition_point(|x| x.1 < hi));
+        // `open` lies by the begin of its stretch, which is not kept: found again by its bounds
+        let of = |x: &Open| self.taken.start_over(if x.2 > 0 { x.1 } else { x.1 - 1 });
+        let (c, d) = (self.open.partition_point(|x| of(x) < lo), self.open.partition_point(|x| of(x) < hi));
+        debug_assert!(self.open[c..d].iter().all(|x| on(of(x))));
+        (&self.both[a..b], &self.open[c..d])
+    }
+}
+
+/// The stretches that `ends__novel` reads the coverage of
+pub fn reach<'a>(both: &'a [Both], open: &'a [Open], p: &'a FeatParams) -> impl Iterator<Item = (i64, i64)> + 'a {
+    both.iter().map(|x| (x.1, x.2)).chain(open.iter().map(|x| span(x, p))).map(|x| (x.0 - p.novel_flank, x.1 + p.novel_flank))
+}
+
+/// Novel exons of the candidates `both` and `open` of a chromosome (`Ends::within`). [FT-N4..FT-N7]
+#[allow(clippy::too_many_arguments)]
+pub fn ends__novel(db: &JcDb, cid: u32, x: &Ends, both: &[Both], open: &[Open], cc: &ChromCov, m: &Masks, p: &FeatParams) -> Vec<NovelExon> {
+    let Ends { starts, ends, reads, .. } = x;
+    let mut cands: Vec<(u8, i64, i64, u8, Vec<(i64, i64)>, Vec<(i64, i64)>)> = both.iter().map(|&(st, x, y)| (st, x, y, bound::BOTH, starts[&(st, x)].clone(), ends[&(st, y)].clone())).collect();
     for st in [b'+', b'-', b'.'] {
-        let mut a: Vec<i64> = starts.keys().filter(|k| k.0 == st).map(|k| k.1).collect();
-        let mut d: Vec<i64> = ends.keys().filter(|k| k.0 == st).map(|k| k.1).collect();
-        a.sort_unstable();
-        d.sort_unstable();
-        let mut paired_a = vec![false; a.len()];
-        let mut paired_d = vec![false; d.len()];
-        for (i, &x) in a.iter().enumerate() {
-            let k = d.partition_point(|&y| y <= x);
-            if k >= d.len() || d[k] - x > p.novel_max_len {
-                continue;
-            }
-            let y = d[k];
-            // nearest start left of y must be x
-            let ka = a.partition_point(|&z| z < y);
-            if ka == 0 || a[ka - 1] != x {
-                continue;
-            }
-            if m.strand(st).overlaps(x, y) {
-                continue;
-            }
-            paired_a[i] = true;
-            paired_d[k] = true;
-            cands.push((st, x, y, bound::BOTH, starts[&(st, x)].clone(), ends[&(st, y)].clone()));
-        }
-        // unpaired ends
-        let unpaired: Vec<(i64, i64)> = a
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !paired_a[*i])
-            .map(|(_, &x)| (x, 1i64))
-            .chain(d.iter().enumerate().filter(|(i, _)| !paired_d[*i]).map(|(_, &y)| (y, -1i64)))
-            .collect();
+        let unpaired: Vec<(i64, i64)> = open.iter().filter(|x| x.0 == st).map(|x| (x.1, x.2)).collect();
         let est: Vec<(i64, i64, i64)> = he_par::map(&unpaired, |&(x0, dir)| estimate(cc, m, st, x0, dir, p).map(|x1| (x0, dir, x1))).into_iter().flatten().collect();
         for (x0, dir, x1) in est {
             if dir > 0 {

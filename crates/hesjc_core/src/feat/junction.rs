@@ -38,11 +38,12 @@ pub fn junction_strand(db: &JcDb, cid: u32, js: i64, je: i64) -> u8 {
     }
 }
 
-/// Features of the junctions of one chromosome. [FT-J1..FT-J6]
-pub fn chrom__jfeat(db: &JcDb, cid: u32, juncs: &[((i64, i64), JEvidence)], cc: &ChromCov, m: &Masks, p: &FeatParams) -> Vec<JFeat> {
+/// Features of some junctions of one chromosome (`strands`: `junction_strand` of each). [FT-J1..FT-J6]
+pub fn juncs__jfeat(db: &JcDb, cid: u32, juncs: &[((i64, i64), JEvidence)], strands: &[u8], cc: &ChromCov, m: &Masks, p: &FeatParams) -> Vec<JFeat> {
     let w = p.site_win;
-    he_par::map(&juncs, |&((js, je), ref ev)| {
-            let strand = junction_strand(db, cid, js, je);
+    he_par::map_range(juncs.len(), |i| {
+            let ((js, je), ref ev) = juncs[i];
+            let strand = strands[i];
             let annotated = db.junction_mask(cid, js, je) != 0;
             let mut bg: Vec<f32> = Vec::with_capacity(cc.f.len());
             let mut irv: Vec<f32> = Vec::with_capacity(cc.f.len());

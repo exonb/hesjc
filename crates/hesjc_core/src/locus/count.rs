@@ -3,9 +3,10 @@
 use crate::indexer::jcdb::JcDb;
 use crate::indexer::sjc::{ExKey, SpKey};
 use crate::indexer::sjc::{ReadPolicy, Sjc};
-use crate::indexer::sjc::{Read, Reader};
+use crate::indexer::sjc::{sweep_in, Read, Reader, RefRegions, Sink};
 use crate::jmat::{chrom_table, sweep_on, Chroms, JuncSink, JuncTable, Offsets};
 use he_hash::{AHashMap, AHashSet};
+use std::sync::Mutex;
 use super::{build::*, types::*};
 
 /// The (locus, feature) hits of one observation, grouped into per-locus patterns and added to `acc` (`hits` cleared; `key`: a buffer,
@@ -167,10 +168,6 @@ pub fn sjcs__loci_fixed_in(sjcs: &[&Sjc], p: &LocusParams, db: Option<&JcDb>, ca
 /// gene densities they were counted with (unstranded, the whole annotation: not `only_regions`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>], mut loci: Vec<Locus>, flip: &AHashSet<(u32, u8, i64, i64)>, p: &LocusParams, db: Option<&JcDb>, only_regions: bool) -> (Vec<Locus>, Option<Vec<Vec<(f32, f32)>>>) {
-    use crate::indexer::sjc::RefRegions;
-    let ix = Index::new(&loci);
-    let a = p.anchor;
-    let ns = sjcs.len();
     // unstranded libraries: the exon unions of the annotation's genes (`gene_density`, `strand_weights`)
     let stranded_lib = !matches!(p.policy.lib, crate::indexer::sjc::LibType::Unstranded);
     // (with `only_regions` only the genes over the loci: the others are never read, and a few regions must not cost the whole annotation)
@@ -187,7 +184,7 @@ pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>
         }
         v
     });
-    let dens_ctx: Option<Vec<Vec<(i64, i64)>>> = (!stranded_lib)
+    let unions: Option<Vec<Vec<(i64, i64)>>> = (!stranded_lib)
         .then(|| db.map(|db| {
             let ix: Vec<usize> = (0..db.genes.len()).collect();
             he_par::map(&ix, |&i| if near.as_ref().is_none_or(|n| n.contains(&(i as u32))) { crate::genecount::simple::union_exons(&db.genes[i].exons) } else { Vec::new() })
@@ -212,158 +209,167 @@ pub(crate) fn count_loci(sjcs: &[&Sjc], maps: &[Vec<u32>], db_cid: &[Option<u32>
         }
         v
     });
-    // the samples side by side (each its own folds and merge)
-    let per_sample: Vec<(Acc, Option<Vec<(f32, f32)>>)> = he_par::map_range(sjcs.len(), |si| {
-        let (s, map) = (sjcs[si], &maps[si]);
-        let parts = he_par::width();
+    let only: Option<Vec<RefRegions>> = chrom_regions.as_ref().map(|cr| he_par::map(maps, |map| {
         // this file's regions: its references by their chromosome index
-        let only: Option<RefRegions> = chrom_regions.as_ref().map(|cr| {
-            let mut by_chrom: AHashMap<u32, Vec<u32>> = AHashMap::new();
-            for (r, &c) in map.iter().enumerate() {
-                by_chrom.entry(c).or_default().push(r as u32);
-            }
-            let iv = cr.iter().flat_map(|&(c, a, b)| by_chrom.get(&c).into_iter().flatten().map(move |&r| (r, a, b)));
-            RefRegions::new(map.len(), iv)
-        });
-        let fold_splice = |f: &(dyn Fn(&mut Acc, &SpKey, u32, Option<u8>) + Sync)| -> Vec<Acc> {
-            match &only {
-                Some(reg) => p.policy.par_fold_splice_in(s, reg, parts, Acc::new, f),
-                None => p.policy.par_fold_splice(s, parts, Acc::new, f),
-            }
-        };
-        let mut accs: Vec<Acc> = fold_splice(&|acc, k, c, req| {
-            let chrom = map[k.ref_id as usize];
-            let n = k.j.len();
-            // a read of the library strand with a junction whose motif belongs to the other strand is the other strand's read
-            // (a strand leak): its junctions and crossed sites are counted there
-            let req = match req {
-                Some(st) if !flip.is_empty() && k.j.iter().any(|&(js, je)| flip.contains(&(chrom, st, js as i64, je as i64))) => Some(if st == b'+' { b'-' } else { b'+' }),
-                r => r,
-            };
-            scratch(|x| {
-                let Scratch { hits, strands, key, .. } = x;
-                strands.clear();
-                for (i, &(js, je)) in k.j.iter().enumerate() {
-                    let (js, je) = (js as i64, je as i64);
-                    let (la, ra) = k.anchors(i);
-                    if je - js < p.min_intron || je - js > p.max_intron || !anchors_ok(a, i, n, la, ra) {
-                        continue;
-                    }
-                    let st = junc_strand(req, k.xs, p.strand, || db_cid[chrom as usize].and_then(|cid| db.unwrap().annotated_strand(cid, js, je)));
-                    if let Some(&(l, fi)) = ix.junc.get(&(chrom, st, js, je)) {
-                        hits.push((l, fi));
-                        if !strands.contains(&st) {
-                            strands.push(st);
-                        }
-                    }
-                }
-                // the crossed sites of every block: the strand of the read, else the strands of its junctions, else every strand
-                let one;
-                let cand: &[u8] = match req {
-                    Some(st) => {
-                        one = [st];
-                        &one
-                    }
-                    None if !strands.is_empty() => strands,
-                    None => ix.strands.get(&chrom).map_or(&[], |v| &v[..]),
-                };
-                for (s0, e0) in k.block_iter() {
-                    for &st in cand {
-                        ix.crossed(chrom, st, s0, e0, a, hits);
-                    }
-                }
-                add_hits(acc, hits, key, k.merged(), c as f32, (k.start0() + k.end0()) as f64 / 2.0);
-            });
-        });
-        // unstranded: an unspliced fragment over loci of both strands is shared between them by the strands' expected coverage
-        // there (`strand_weights`; the densities of this sample's genes, `gene_density`)
-        let dens = (!stranded_lib).then(|| db.zip(dens_ctx.as_ref()).map(|(db, u)| gene_density(s, map, db, db_cid, u, &p.policy, only.as_ref()))).flatten();
-        let fold_exon = |f: &(dyn Fn(&mut Acc, &ExKey, u32, Option<u8>) + Sync)| -> Vec<Acc> {
-            match &only {
-                Some(reg) => p.policy.par_fold_exon_in(s, reg, parts, Acc::new, f),
-                None => p.policy.par_fold_exon(s, parts, Acc::new, f),
-            }
-        };
-        let ex: Vec<Acc> = fold_exon(&|acc, k, c, req| {
-            let chrom = map[k.ref_id as usize];
-            let (s0, e0) = (k.start0 as i64, k.end0());
-            let mid = (s0 + e0) as f64 / 2.0;
-            scratch(|x| {
-                let Scratch { hits, key, genes, w, .. } = x;
-                match req {
-                    Some(st) => {
-                        ix.crossed(chrom, st, s0, e0, a, hits);
-                        add_hits(acc, hits, key, k.merged(), c as f32, mid);
-                    }
-                    None => {
-                        let cand: &[u8] = ix.strands.get(&chrom).map_or(&[], |v| &v[..]);
-                        let weighed = match (db, dens_ctx.as_ref(), dens.as_ref(), db_cid[chrom as usize]) {
-                            (Some(db), Some(u), Some(d), Some(cid)) if cand.len() > 1 => {
-                                strand_weights(cand, db, cid, u, d, s0, e0, genes, w);
-                                true
-                            }
-                            _ => false,
-                        };
-                        for (i, &st) in cand.iter().enumerate() {
-                            let wt = if weighed { w[i] } else { 1.0 };
-                            if wt <= 0.0 {
-                                continue;
-                            }
-                            ix.crossed(chrom, st, s0, e0, a, hits);
-                            add_hits(acc, hits, key, k.merged(), c as f32 * wt, mid);
-                        }
-                    }
-                }
-            });
-        });
-        accs.extend(ex);
-        let mut m = Acc::new();
-        for x in accs {
-            for (key, v) in x {
-                let e = m.entry(key).or_insert((0.0, 0.0));
-                e.0 += v.0;
-                e.1 += v.1;
-            }
+        let mut by_chrom: AHashMap<u32, Vec<u32>> = AHashMap::new();
+        for (r, &c) in map.iter().enumerate() {
+            by_chrom.entry(c).or_default().push(r as u32);
         }
-        (m, dens)
-    });
-    // the densities of the whole annotation (not of a region reading), for the counts that follow
-    let (per_sample, dens): (Vec<Acc>, Vec<Option<Vec<(f32, f32)>>>) = per_sample.into_iter().unzip();
-    let dens: Option<Vec<Vec<(f32, f32)>>> = (!only_regions).then(|| dens.into_iter().collect()).flatten();
-    // the patterns of every locus, with their observations in every sample: the loci in shards by id, each shard reading the samples
-    // in their order (the sums as one pass makes them)
-    let shards = he_par::width().max(1) * 4;
-    // every sample's entries by shard, in the map's order (one pass over each map, not one per shard)
-    type Ent<'m> = (&'m (u32, Vec<u32>, bool), &'m (f32, f64));
-    let by_shard: Vec<Vec<Vec<Ent<'_>>>> = he_par::map_range(per_sample.len(), |si| {
-        let m = &per_sample[si];
-        let mut v: Vec<Vec<Ent<'_>>> = vec![Vec::new(); shards];
-        for x in m.iter() {
-            v[x.0 .0 as usize % shards].push(x);
-        }
-        v
-    });
-    let parts: Vec<Vec<(u32, Vec<Pattern>)>> = he_par::map_range(shards, |sh| {
-        let mut pats: AHashMap<u32, Vec<Pattern>> = AHashMap::new();
-        let mut at: AHashMap<(u32, &[u32], bool), usize> = AHashMap::new();
-        for (si, m) in by_shard.iter().enumerate() {
-            for &((l, feats, merged), &(v, mid)) in &m[sh] {
-                let ps = pats.entry(*l).or_default();
-                let k = *at.entry((*l, feats.as_slice(), *merged)).or_insert_with(|| {
-                    ps.push(Pattern { feats: feats.clone(), merged: *merged, counts: vec![0.0; ns], mid: 0.0 });
-                    ps.len() - 1
-                });
-                ps[k].counts[si] += v;
-                ps[k].mid += mid;
-            }
-        }
-        pats.into_iter().collect()
-    });
-    drop(by_shard);
-    drop(per_sample);
-    for (l, ps) in parts.into_iter().flatten() {
-        loci[l as usize].patterns.extend(ps);
+        RefRegions::new(map.len(), cr.iter().flat_map(|&(c, a, b)| by_chrom.get(&c).into_iter().flatten().map(move |&r| (r, a, b))))
+    }));
+    // unstranded: an unspliced fragment over loci of both strands is shared between them by the strands' expected coverage there
+    // (`strand_weights`; the densities of each sample's genes, `gene_density`)
+    let dens: Option<Vec<Vec<(f32, f32)>>> = db.zip(unions.as_ref()).map(|(db, u)| he_par::map_range(sjcs.len(), |i| gene_density(sjcs[i], &maps[i], db, db_cid, u, &p.policy, only.as_ref().map(|o| &o[i]))));
+    let r = Reader::new(LocusSink { ix: Index::new(&loci), n: sjcs.len(), p, db, db_cid, flip, unions, dens, got: Mutex::default() });
+    sweep_in(sjcs, maps, db_cid.len(), only.as_deref(), &[&r as &dyn Read]);
+    let LocusSink { got, dens, .. } = r.into_inner();
+    for (l, ps) in got.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        loci[l as usize].patterns = ps;
     }
-    he_par::for_each_mut(&mut loci, |l| l.patterns.sort_by(|a, b| a.feats.cmp(&b.feats).then(a.merged.cmp(&b.merged))));
-    (loci, dens)
+    // the densities of the whole annotation (not of a region reading), for the counts that follow
+    (loci, dens.filter(|_| !only_regions))
+}
+
+/// The pattern tables of the loci in a sweep: a locus lies on one chromosome, so the patterns of a chromosome become those of its loci
+/// as soon as it is read, and no more than one chromosome of every sample is held
+struct LocusSink<'a> {
+    ix: Index,
+    n: usize,
+    p: &'a LocusParams,
+    db: Option<&'a JcDb>,
+    db_cid: &'a [Option<u32>],
+    flip: &'a AHashSet<(u32, u8, i64, i64)>,
+    /// unstranded: the exon unions of the annotation's genes, and by sample their densities
+    unions: Option<Vec<Vec<(i64, i64)>>>,
+    dens: Option<Vec<Vec<(f32, f32)>>>,
+    got: Mutex<Vec<(u32, Vec<Pattern>)>>,
+}
+
+/// a task's patterns
+struct LocusPart {
+    s: usize,
+    chrom: u32,
+    m: Acc,
+}
+
+impl Sink for LocusSink<'_> {
+    type Part = LocusPart;
+    fn policy(&self) -> &ReadPolicy {
+        &self.p.policy
+    }
+    fn exons(&self) -> bool {
+        true
+    }
+    fn part(&self, s: usize, chrom: u32) -> LocusPart {
+        LocusPart { s, chrom, m: Acc::new() }
+    }
+    fn splice(&self, p: &mut LocusPart, k: &SpKey, c: u32, req: Option<u8>) {
+        let (ix, a, chrom, acc) = (&self.ix, self.p.anchor, p.chrom, &mut p.m);
+        let n = k.j.len();
+        // a read of the library strand with a junction whose motif belongs to the other strand is the other strand's read
+        // (a strand leak): its junctions and crossed sites are counted there
+        let req = match req {
+            Some(st) if !self.flip.is_empty() && k.j.iter().any(|&(js, je)| self.flip.contains(&(chrom, st, js as i64, je as i64))) => Some(if st == b'+' { b'-' } else { b'+' }),
+            r => r,
+        };
+        scratch(|x| {
+            let Scratch { hits, strands, key, .. } = x;
+            strands.clear();
+            for (i, &(js, je)) in k.j.iter().enumerate() {
+                let (js, je) = (js as i64, je as i64);
+                let (la, ra) = k.anchors(i);
+                if je - js < self.p.min_intron || je - js > self.p.max_intron || !anchors_ok(a, i, n, la, ra) {
+                    continue;
+                }
+                let st = junc_strand(req, k.xs, self.p.strand, || self.db_cid[chrom as usize].and_then(|cid| self.db.unwrap().annotated_strand(cid, js, je)));
+                if let Some(&(l, fi)) = ix.junc.get(&(chrom, st, js, je)) {
+                    hits.push((l, fi));
+                    if !strands.contains(&st) {
+                        strands.push(st);
+                    }
+                }
+            }
+            // the crossed sites of every block: the strand of the read, else the strands of its junctions, else every strand
+            let one;
+            let cand: &[u8] = match req {
+                Some(st) => {
+                    one = [st];
+                    &one
+                }
+                None if !strands.is_empty() => strands,
+                None => ix.strands.get(&chrom).map_or(&[], |v| &v[..]),
+            };
+            for (s0, e0) in k.block_iter() {
+                for &st in cand {
+                    ix.crossed(chrom, st, s0, e0, a, hits);
+                }
+            }
+            add_hits(acc, hits, key, k.merged(), c as f32, (k.start0() + k.end0()) as f64 / 2.0);
+        });
+    }
+    fn exon(&self, p: &mut LocusPart, k: &ExKey, c: u32, req: Option<u8>) {
+        let (ix, a, chrom, acc) = (&self.ix, self.p.anchor, p.chrom, &mut p.m);
+        let (s0, e0) = (k.start0 as i64, k.end0());
+        let mid = (s0 + e0) as f64 / 2.0;
+        scratch(|x| {
+            let Scratch { hits, key, genes, w, .. } = x;
+            match req {
+                Some(st) => {
+                    ix.crossed(chrom, st, s0, e0, a, hits);
+                    add_hits(acc, hits, key, k.merged(), c as f32, mid);
+                }
+                None => {
+                    let cand: &[u8] = ix.strands.get(&chrom).map_or(&[], |v| &v[..]);
+                    let weighed = match (self.db, self.unions.as_ref(), self.dens.as_ref().map(|d| &d[p.s]), self.db_cid[chrom as usize]) {
+                        (Some(db), Some(u), Some(d), Some(cid)) if cand.len() > 1 => {
+                            strand_weights(cand, db, cid, u, d, s0, e0, genes, w);
+                            true
+                        }
+                        _ => false,
+                    };
+                    for (i, &st) in cand.iter().enumerate() {
+                        let wt = if weighed { w[i] } else { 1.0 };
+                        if wt <= 0.0 {
+                            continue;
+                        }
+                        ix.crossed(chrom, st, s0, e0, a, hits);
+                        add_hits(acc, hits, key, k.merged(), c as f32 * wt, mid);
+                    }
+                }
+            }
+        });
+    }
+    fn chrom(&self, _chrom: u32, parts: Vec<Vec<LocusPart>>) {
+        // the loci in shards by id, each shard reading the samples in their order and a sample's tasks in theirs
+        let shards = he_par::width().max(1) * 4;
+        let tasks: Vec<LocusPart> = parts.into_iter().flatten().filter(|p| !p.m.is_empty()).collect();
+        // every task's entries by shard, in the map's order (one pass over each map, not one per shard)
+        type Ent<'m> = (&'m (u32, Vec<u32>, bool), &'m (f32, f64));
+        let by_shard: Vec<Vec<Vec<Ent<'_>>>> = he_par::map_range(tasks.len(), |i| {
+            let mut v: Vec<Vec<Ent<'_>>> = vec![Vec::new(); shards];
+            tasks[i].m.iter().for_each(|x| v[x.0 .0 as usize % shards].push(x));
+            v
+        });
+        let done: Vec<Vec<(u32, Vec<Pattern>)>> = he_par::map_range(shards, |sh| {
+            let mut pats: AHashMap<u32, Vec<Pattern>> = AHashMap::new();
+            let mut at: AHashMap<(u32, &[u32], bool), usize> = AHashMap::new();
+            for (t, m) in tasks.iter().zip(&by_shard) {
+                for &((l, feats, merged), &(v, mid)) in &m[sh] {
+                    let ps = pats.entry(*l).or_default();
+                    let k = *at.entry((*l, feats.as_slice(), *merged)).or_insert_with(|| {
+                        ps.push(Pattern { feats: feats.clone(), merged: *merged, counts: vec![0.0; self.n], mid: 0.0 });
+                        ps.len() - 1
+                    });
+                    ps[k].counts[t.s] += v;
+                    ps[k].mid += mid;
+                }
+            }
+            pats.values_mut().for_each(|ps| ps.sort_by(|a, b| a.feats.cmp(&b.feats).then(a.merged.cmp(&b.merged))));
+            pats.into_iter().collect()
+        });
+        drop(by_shard);
+        // the maps of a chromosome are many small pieces: freed in parallel
+        he_par::global().map_owned(tasks, drop);
+        self.got.lock().unwrap_or_else(|e| e.into_inner()).extend(done.into_iter().flatten());
+    }
 }

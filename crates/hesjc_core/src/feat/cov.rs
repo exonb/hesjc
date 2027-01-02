@@ -61,10 +61,14 @@ impl CovFn {
     /// As `of_sample`, only the reads of transcripts on strand `want` (b'+' / b'-') under the library type of `pol`; reads whose strand is
     /// unknown (unstranded library, failed strand check) are left out. `None`: every read the policy accepts.
     pub fn of_sample_strand(s: &Sjc, r: u32, pol: &ReadPolicy, want: Option<u8>) -> CovFn {
+        CovFn::of_region(s, r, pol, want, (i64::MIN, i64::MAX))
+    }
+    /// As `of_sample_strand`, right within `on` alone: the table blocks beside it are not read.
+    pub fn of_region(s: &Sjc, r: u32, pol: &ReadPolicy, want: Option<u8>, on: (i64, i64)) -> CovFn {
         let mut up: Vec<(u32, u32)> = Vec::new();
         let mut down: Vec<(u32, u32)> = Vec::new();
         for t in pol.splice_tables(s) {
-            for (k, c) in t.iter_ref(r) {
+            for (k, c) in t.iter_ref_in(r, on.0, on.1) {
                 match pol.splice(&k) {
                     None => continue,
                     Some(st) if want.is_some() && st != want => continue,
@@ -79,7 +83,7 @@ impl CovFn {
             }
         }
         for t in pol.exon_tables(s) {
-            for (k, c) in t.iter_ref(r) {
+            for (k, c) in t.iter_ref_in(r, on.0, on.1) {
                 match pol.exon(&k) {
                     None => continue,
                     Some(st) if want.is_some() && st != want => continue,
@@ -114,6 +118,8 @@ impl CovFn {
             depth.push(depth32(d));
         }
         drop((up, down));
+        pos.shrink_to_fit();
+        depth.shrink_to_fit();
         CovFn::with_cum(pos, depth)
     }
     /// the integrals at the breakpoints (the same f64 arithmetic as on f64 positions and depths)
@@ -316,6 +322,13 @@ impl Mask {
     pub fn contains(&self, x: i64) -> bool {
         let k = self.iv.partition_point(|iv| iv.1 <= x);
         k < self.iv.len() && self.iv[k].0 <= x
+    }
+    /// The end and the start of the interval over `x` (`x` itself: none)
+    pub fn end_over(&self, x: i64) -> i64 {
+        self.iv.get(self.iv.partition_point(|iv| iv.1 <= x)).filter(|iv| iv.0 <= x).map_or(x, |iv| iv.1)
+    }
+    pub fn start_over(&self, x: i64) -> i64 {
+        self.iv.get(self.iv.partition_point(|iv| iv.1 <= x)).filter(|iv| iv.0 <= x).map_or(x, |iv| iv.0)
     }
     /// Intervals intersecting [a, b), clipped.
     pub fn within(&self, a: i64, b: i64) -> impl Iterator<Item = (i64, i64)> + '_ {

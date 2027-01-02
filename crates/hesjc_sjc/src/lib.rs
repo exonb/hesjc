@@ -32,6 +32,6 @@ pub use col::set_compress;
 pub use keys::{merge_runs, merge_tabs};
 pub use links::covers;
 pub use strand::{guess_lib, lib_of_counts, read_strand, strand_of};
-pub use sweep::sweep;
+pub use sweep::{sweep, sweep_in};
 pub use ssjc::ssjc_path;
 pub use types::*;

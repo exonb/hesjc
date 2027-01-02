@@ -2,7 +2,7 @@
 //! (`Sink`) has its own read policy and its own accumulator; the sweep decodes each block once and gives its accepted patterns to
 //! every reader of its table. Only the chromosome being read is held: a reader folds a chromosome into its result as soon as every
 //! sample's tasks of it are done.
-use crate::types::{table, ExKey, Level, Open, Opened, Read, Reader, Sink, Sjc, SpKey, Tab};
+use crate::types::{table, ExKey, Level, Open, Opened, Read, Reader, RefRegions, Sink, Sjc, SpKey, Tab};
 use std::sync::Mutex;
 
 impl<S: Sink> Reader<S> {
@@ -95,6 +95,12 @@ fn tab(s: &Sjc, t: u8) -> Table<'_> {
 /// chromosomes). Each block is decoded once and its patterns go to every reader of its table; a reader's tasks are folded in
 /// parallel, its chromosomes in order.
 pub fn sweep(sjcs: &[&Sjc], maps: &[Vec<u32>], nchrom: usize, readers: &[&dyn Read]) {
+    sweep_in(sjcs, maps, nchrom, None, readers)
+}
+
+/// `sweep` over the blocks that overlap `only` (by sample its regions; a block whose patterns all lie outside them, by its span in the
+/// block index, is not decoded). The patterns of the blocks read are all passed on: a reader keeps those it wants.
+pub fn sweep_in(sjcs: &[&Sjc], maps: &[Vec<u32>], nchrom: usize, only: Option<&[RefRegions]>, readers: &[&dyn Read]) {
     let n = sjcs.len();
     // the tables some reader wants, per sample
     let codes: Vec<u8> = [table::SPLICE, table::FSPLICE, table::FPAIR, table::EXON, table::FEXON, table::FPAIR_EX].into_iter().filter(|&t| readers.iter().any(|r| r.reads(t))).collect();
@@ -104,7 +110,7 @@ pub fn sweep(sjcs: &[&Sjc], maps: &[Vec<u32>], nchrom: usize, readers: &[&dyn Re
             Table::Splice(x) => x.blocks(),
             Table::Exon(x) => x.blocks(),
         };
-        bs.iter().enumerate().filter(|(_, b)| maps[s].get(b.ref_id as usize) == Some(&c)).map(|(i, _)| i).collect()
+        bs.iter().enumerate().filter(|(_, b)| maps[s].get(b.ref_id as usize) == Some(&c) && only.is_none_or(|o| o[s].hits(b.ref_id, b.lo, b.hi))).map(|(i, _)| i).collect()
     };
     let width = he_par::width();
     for c in 0..nchrom as u32 {

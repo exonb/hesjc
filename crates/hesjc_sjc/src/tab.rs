@@ -334,6 +334,12 @@ impl<K: Rec> Tab<K> {
         let b1 = self.blocks.partition_point(|x| x.ref_id <= r);
         self.iter_blocks(b0..b1)
     }
+    /// The records of one reference in the blocks that overlap [lo, hi): all that overlap it, and some beside.
+    pub fn iter_ref_in(&self, r: u32, lo: i64, hi: i64) -> impl Iterator<Item = (K, u32)> + '_ {
+        let b0 = self.blocks.partition_point(|x| x.ref_id < r);
+        let b1 = self.blocks.partition_point(|x| x.ref_id <= r);
+        self.iter_blocks((b0..b1).filter(move |&b| self.blocks[b].lo < hi && self.blocks[b].hi > lo))
+    }
     /// The records of one reference from `lo` on: the blocks whose records all end before `lo` are skipped (a region of a long
     /// reference without decoding what lies before it). Records that end before `lo` can still come, from the blocks read.
     pub fn iter_ref_from(&self, r: u32, lo: i64) -> impl Iterator<Item = (K, u32)> + '_ {

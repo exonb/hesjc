@@ -122,7 +122,7 @@ impl Masks {
     }
 }
 
-/// Coverage of all samples on one chromosome plus the size factors.
+/// Coverage of all samples on a tile of a chromosome plus the size factors.
 pub struct ChromCov<'a> {
     pub f: Vec<CovFn>,
     pub sf: &'a [f64],
@@ -154,8 +154,57 @@ impl ChromCov<'_> {
     }
 }
 
-/// Chromosomes whose coverage functions are alive at once in `sjcs__feat`.
-const CHROM_LANES: usize = 4;
+/// The tiles of the genome per thread (`sjcs__feat`): a thread holds the coverage of one tile, of every sample
+const TILES: usize = 16;
+
+/// A chromosome before its coverage: the junctions (by js, je) with their strands, the exon masks, the ends of novel exons
+struct ChromPlan {
+    juncs: Vec<((i64, i64), JEvidence)>,
+    strand: Vec<u8>,
+    masks: Masks,
+    ends: novel::Ends,
+}
+
+/// A stretch [lo, hi) of a chromosome that no novel exon candidate crosses: its junctions (those that begin in it), its candidates
+struct Tile {
+    c: usize,
+    lo: i64,
+    hi: i64,
+}
+
+/// The chromosomes cut into tiles of about the same size in the read tables, `n` in all
+fn tiles(sjcs: &[&Sjc], refmap: &[Vec<Option<u32>>], plan: &[ChromPlan], pol: &crate::indexer::sjc::ReadPolicy, n: usize) -> Vec<Tile> {
+    // the table blocks of every sample by their begin: (begin, bytes)
+    let at: Vec<Vec<(i64, usize)>> = he_par::map_range(plan.len(), |c| {
+        let mut v = Vec::new();
+        if !plan[c].juncs.is_empty() {
+            for (s, m) in sjcs.iter().zip(refmap) {
+                let Some(r) = m[c] else { continue };
+                let blocks = pol.splice_tables(s).into_iter().map(|t| t.blocks()).chain(pol.exon_tables(s).into_iter().map(|t| t.blocks()));
+                blocks.for_each(|b| v.extend(b.iter().filter(|b| b.ref_id == r).map(|b| (b.lo, b.len))));
+            }
+            v.sort_unstable();
+        }
+        v
+    });
+    let size = at.iter().flatten().map(|x| x.1).sum::<usize>().div_ceil(n).max(1);
+    let mut out = Vec::new();
+    for (c, v) in at.iter().enumerate().filter(|(c, _)| !plan[*c].juncs.is_empty()) {
+        let (mut lo, mut held) = (i64::MIN, 0);
+        for &(x, b) in v {
+            if held >= size {
+                let x = plan[c].ends.clear(x);
+                if x > lo {
+                    out.push(Tile { c, lo, hi: x });
+                    (lo, held) = (x, 0);
+                }
+            }
+            held += b;
+        }
+        out.push(Tile { c, lo, hi: i64::MAX });
+    }
+    out
+}
 
 /// Stage [FT-*]: samples, their junction table (`jmat::JuncTable`, the run's) -> features.
 pub fn sjcs__feat(db: &JcDb, sjcs: &[&Sjc], p: &FeatParams, t: &crate::jmat::JuncTable) -> Feat {
@@ -189,31 +238,29 @@ pub fn sjcs__feat(db: &JcDb, sjcs: &[&Sjc], p: &FeatParams, t: &crate::jmat::Jun
             m
         })
         .collect();
-    // at most `CHROM_LANES` chromosomes at a time, the largest first (samples / junctions in parallel inside), so only
-    // that many chromosomes' coverage functions are alive at once
-    let mut order: Vec<usize> = (0..db.chroms.len()).filter(|&c| !by_chrom[c].is_empty()).collect();
-    order.sort_by_key(|&c| std::cmp::Reverse(by_chrom[c].len()));
-    let one = |c: usize| -> (Vec<JFeat>, Vec<NovelExon>) {
+    let plan: Vec<ChromPlan> = he_par::global().map_owned(by_chrom.into_iter().enumerate().collect(), |(c, juncs)| {
         let cid = c as u32;
-        let f: Vec<CovFn> = he_par::map_range(sjcs.len(), |i| match refmap[i][c] {
-            Some(r) => CovFn::of_sample(sjcs[i], r, &pol),
-            None => CovFn::default(),
-        });
-        let cc = ChromCov { f, sf: &sf };
-        let masks = Masks::of(db, cid);
-        let jf = junction::chrom__jfeat(db, cid, &by_chrom[c], &cc, &masks, p);
-        let nv = novel::chrom__novel(db, cid, &jf, &cc, &masks, p);
-        (jf, nv)
-    };
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let per: Vec<(Vec<JFeat>, Vec<NovelExon>)> = he_par::map_range(CHROM_LANES.min(order.len()), |_| {
-        let mut acc: (Vec<JFeat>, Vec<NovelExon>) = (Vec::new(), Vec::new());
-        while let Some(&c) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-            let (j, n) = one(c);
-            acc.0.extend(j);
-            acc.1.extend(n);
+        let masks = Masks::of(db, if juncs.is_empty() { u32::MAX } else { cid });
+        let strand: Vec<u8> = he_par::map(&juncs, |x| junction::junction_strand(db, cid, x.0 .0, x.0 .1));
+        let ends = novel::Ends::of(&juncs, &strand, &masks, p);
+        ChromPlan { juncs, strand, masks, ends }
+    });
+    // a tile reads the coverage of its own stretch in every sample, so no more than one tile a thread is held, and no thread waits for
+    // the end of a chromosome
+    let tiles = tiles(sjcs, &refmap, &plan, &pol, TILES * he_par::width());
+    let per: Vec<(Vec<JFeat>, Vec<NovelExon>)> = he_par::map(&tiles, |t| {
+        let (cid, x) = (t.c as u32, &plan[t.c]);
+        let js = x.juncs.partition_point(|j| j.0 .0 < t.lo)..x.juncs.partition_point(|j| j.0 .0 < t.hi);
+        let (both, open) = x.ends.within(t.lo, t.hi);
+        // what the tile asks of the coverage: round its junctions and its candidates
+        let on = x.juncs[js.clone()].iter().map(|j| (j.0 .0 - p.site_win, j.0 .1 + p.site_win)).chain(novel::reach(both, open, p)).fold((i64::MAX, i64::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if on.0 >= on.1 {
+            return Default::default();
         }
-        acc
+        let f: Vec<CovFn> = sjcs.iter().zip(&refmap).map(|(s, m)| m[t.c].map_or_else(CovFn::default, |r| CovFn::of_region(s, r, &pol, None, on))).collect();
+        let cc = ChromCov { f, sf: &sf };
+        let jf = junction::juncs__jfeat(db, cid, &x.juncs[js.clone()], &x.strand[js], &cc, &x.masks, p);
+        (jf, novel::ends__novel(db, cid, &x.ends, both, open, &cc, &x.masks, p))
     });
     let mut junctions: Vec<JFeat> = Vec::new();
     let mut novel: Vec<NovelExon> = Vec::new();
